@@ -1,6 +1,7 @@
 package metadata_test
 
 import (
+	"context"
 	"os"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ var _ = Describe("CUE disc metadata", func() {
 		})
 		sheet, err := cue.ReadCue(strings.NewReader("FILE \"" + name + "\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 01:00:00\n"))
 		Expect(err).NotTo(HaveOccurred())
-		tracks, err := md.CUETracks(sheet, 1, "folder", 0)
+		tracks, err := md.CUETracks(context.Background(), sheet, model.Library{ID: 1}, "folder", 0)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tracks).To(HaveLen(2))
 		Expect(tracks[0].CueEndSample).To(Equal(int64(60 * 44100)))
@@ -50,7 +51,7 @@ var _ = Describe("CUE disc metadata", func() {
 			sheet, err := cue.ReadCue(strings.NewReader("FILE \"album.wav\" WAVE\n" + rem +
 				"  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n"))
 			Expect(err).NotTo(HaveOccurred())
-			tracks, err := md.CUETracks(sheet, 1, "folder", 60*44100)
+			tracks, err := md.CUETracks(context.Background(), sheet, model.Library{ID: 1}, "folder", 60*44100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(tracks).To(HaveLen(1))
 			Expect(tracks[0].DiscNumber).To(Equal(expectedDisc))

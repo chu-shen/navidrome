@@ -123,7 +123,7 @@ func (p *phaseFolders) expandCUE(md metadata.Metadata, source cueSource, entry *
 		}
 		totalSamples = wav.Samples()
 	}
-	tracks, err := md.CUETracks(source.sheet, entry.job.lib.ID, entry.id, totalSamples)
+	tracks, err := md.CUETracks(p.ctx, source.sheet, entry.job.lib, entry.id, totalSamples)
 	if err != nil {
 		p.cueWarning(md.FilePath(), err)
 		return nil

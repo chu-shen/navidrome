@@ -48,7 +48,7 @@ var _ = Describe("CUE track persistence", func() {
 		Expect(repo.Put(&ordinary)).To(Succeed())
 		ids := []string{ordinary.ID}
 		for scan := range 2 {
-			tracks, err := md.CUETracks(sheet, 1, "", 120*44100)
+			tracks, err := md.CUETracks(context.Background(), sheet, model.Library{ID: 1}, "", 120*44100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(tracks).To(HaveLen(2))
 			for i := range tracks {

@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"math"
 	"path"
@@ -15,7 +16,7 @@ import (
 
 // CUETracks expands a lossless WAV, FLAC or APE album image. The source path remains real;
 // CueTrack distinguishes the virtual tracks in persistence. No audio is modified.
-func (md Metadata) CUETracks(sheet *cue.Cuesheet, libID int, folderID string, totalSamples int64) (model.MediaFiles, error) {
+func (md Metadata) CUETracks(ctx context.Context, sheet *cue.Cuesheet, lib model.Library, folderID string, totalSamples int64) (model.MediaFiles, error) {
 	if md.Suffix() != "wav" && md.Suffix() != "flac" && md.Suffix() != "ape" {
 		return nil, fmt.Errorf("CUE source must be PCM WAV, FLAC or APE")
 	}
@@ -83,7 +84,7 @@ func (md Metadata) CUETracks(sheet *cue.Cuesheet, libID int, folderID string, to
 			props.Duration = max(0, props.Duration-time.Duration(float64(starts[i])/float64(rate)*float64(time.Second)))
 		}
 		trackMD := New(md.filePath, Info{Tags: raw, FileInfo: md.fileInfo, AudioProperties: props, HasPicture: md.hasPicture})
-		mf := trackMD.ToMediaFile(libID, folderID)
+		mf := trackMD.ToMediaFile(ctx, lib, folderID)
 		mf.CueTrack, mf.CueStartSample, mf.CueEndSample = int(t.TrackNumber), starts[i], end
 		tracks = append(tracks, mf)
 	}
