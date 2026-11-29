@@ -127,7 +127,7 @@ func (api *Router) Download(w http.ResponseWriter, r *http.Request) (*responses.
 		return nil, err
 	case *model.Album:
 		if format == "raw" {
-			tracks, err := api.ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: squirrel.Eq{"album_id": id, "missing": false}})
+			tracks, err := api.ds.MediaFile().GetAll(ctx, model.QueryOptions{Filters: squirrel.Eq{"album_id": id, "missing": false}})
 			if err != nil {
 				return nil, err
 			}

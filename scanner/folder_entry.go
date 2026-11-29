@@ -111,7 +111,7 @@ func (f *folderEntry) toFolder() *model.Folder {
 
 func (f *folderEntry) hash() string {
 	h := md5.New()
-	if conf.Server.Scanner.CUESheetSupport {
+	if conf.Server().Scanner.CUESheetSupport {
 		_, _ = io.WriteString(h, "cue-v1")
 		for _, key := range slices.Sorted(maps.Keys(f.cueFiles)) {
 			_, _ = io.WriteString(h, key)

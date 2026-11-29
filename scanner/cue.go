@@ -25,7 +25,7 @@ type cueSource struct {
 
 func (p *phaseFolders) cueSources(entry *folderEntry) map[string]cueSource {
 	sources := map[string]cueSource{}
-	if !conf.Server.Scanner.CUESheetSupport {
+	if !conf.Server().Scanner.CUESheetSupport {
 		return sources
 	}
 	for _, name := range slices.Sorted(maps.Keys(entry.cueFiles)) {
@@ -75,7 +75,7 @@ func (p *phaseFolders) cueWarning(name string, err error) {
 }
 
 func (p *phaseFolders) expandCUE(md metadata.Metadata, source cueSource, entry *folderEntry) model.MediaFiles {
-	if !conf.Server.Scanner.CUESheetSupport {
+	if !conf.Server().Scanner.CUESheetSupport {
 		return nil
 	}
 	if source.sheet == nil {

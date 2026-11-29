@@ -254,7 +254,7 @@ func (p *phaseFolders) processFolder(entry *folderEntry) (*folderEntry, error) {
 		fullPath := path.Join(entry.path, afPath)
 		dbTrack, foundInDB := dbTracks[fullPath]
 		if !foundInDB || entry.job.lib.FullScanInProgress ||
-			(conf.Server.Scanner.CUESheetSupport && len(entry.cueFiles) > 0) ||
+			(conf.Server().Scanner.CUESheetSupport && len(entry.cueFiles) > 0) ||
 			slices.ContainsFunc(dbTrack, func(mf *model.MediaFile) bool { return mf.CueTrack > 0 }) {
 			filesToImport[fullPath] = dbTrack
 		} else {
@@ -264,8 +264,8 @@ func (p *phaseFolders) processFolder(entry *folderEntry) (*folderEntry, error) {
 				p.state.sendWarning(fmt.Sprintf("Error getting file info for %s/%s: %v", entry.path, af.Name(), err))
 				return entry, nil
 			}
-			if info.ModTime().After(previous[0].UpdatedAt) || previous[0].Missing {
-				filesToImport[fullPath] = previous
+			if info.ModTime().After(dbTrack[0].UpdatedAt) || dbTrack[0].Missing {
+				filesToImport[fullPath] = dbTrack
 			}
 		}
 		delete(dbTracks, fullPath)
