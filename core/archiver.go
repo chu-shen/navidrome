@@ -28,6 +28,10 @@ import (
 
 const archiveCoverArtSize = 500
 
+// ErrArchiveDelivery means archive bytes may already have reached the client.
+// HTTP handlers must abort the response instead of appending an error document.
+var ErrArchiveDelivery = errors.New("archive delivery failed")
+
 type Archiver interface {
 	ZipAlbum(ctx context.Context, id string, format string, bitrate int, w io.Writer) error
 	ZipArtist(ctx context.Context, id string, format string, bitrate int, w io.Writer) error
