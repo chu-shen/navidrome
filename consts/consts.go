@@ -24,6 +24,8 @@ const (
 	ScannerCUERefreshPendingKey   = "ScannerCUERefreshPending"
 	ScannerCUESourceVersionKey    = "ScannerCUESourceVersion"
 	ScannerCUESourceVersion       = "lossless-to-wav-v2"
+	LastFullScanDurationKey       = "LastFullScanDuration"
+	LastQuickScanDurationKey      = "LastQuickScanDuration"
 	LastDBAnalyzeAtKey            = "LastDBAnalyzeAt"
 	LastDBAnalyzeAttemptAtKey     = "LastDBAnalyzeAttemptAt"
 	DBAnalyzePendingKey           = "DBAnalyzePending"
