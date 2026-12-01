@@ -208,15 +208,34 @@ var _ = Describe("helpers", func() {
 	Describe("childFromMediaFile", func() {
 		It("reports WAV playback without source-image sizes for CUE tracks", func() {
 			for _, suffix := range []string{"wav", "flac", "ape"} {
-				mf := model.MediaFile{ID: "cue", CueTrack: 1, Suffix: suffix, Size: 123456789}
+				mf := model.MediaFile{ID: "cue", CueTrack: 1, Suffix: suffix, Size: 123456789,
+					CueStartSample: 441000, CueEndSample: 4410000}
 				child := childFromMediaFile(context.Background(), mf)
 				Expect(child.Size).To(BeZero())
 				Expect(child.Suffix).To(Equal(suffix))
+				Expect(child.CueTrack).To(Equal(int32(1)))
+				Expect(child.CueStartSample).To(Equal(int64(441000)))
+				Expect(child.CueEndSample).To(Equal(int64(4410000)))
 				if suffix != "wav" {
 					Expect(child.TranscodedSuffix).To(Equal("wav"))
 					Expect(child.TranscodedContentType).To(Equal(mime.TypeByExtension(".wav")))
 				}
 			}
+		})
+
+		It("serializes the CUE boundaries only for CUE tracks", func() {
+			cue, err := json.Marshal(childFromMediaFile(context.Background(),
+				model.MediaFile{ID: "cue", CueTrack: 1, CueStartSample: 441000, CueEndSample: 4410000}))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(cue)).To(ContainSubstring(`"cueTrack":1`))
+			Expect(string(cue)).To(ContainSubstring(`"cueStartSample":441000`))
+			Expect(string(cue)).To(ContainSubstring(`"cueEndSample":4410000`))
+
+			plain, err := json.Marshal(childFromMediaFile(context.Background(), model.MediaFile{ID: "plain"}))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(plain)).NotTo(ContainSubstring("cueStartSample"))
+			Expect(string(plain)).NotTo(ContainSubstring("cueEndSample"))
+			Expect(string(plain)).NotTo(ContainSubstring("cueTrack"))
 		})
 
 		var mf model.MediaFile
@@ -296,6 +315,8 @@ var _ = Describe("helpers", func() {
 				Expect(child.Size).To(Equal(int64(5000000)))
 				Expect(child.Suffix).To(Equal("mp3"))
 				Expect(child.BitRate).To(Equal(int32(320)))
+				Expect(child.CueStartSample).To(BeZero())
+				Expect(child.CueEndSample).To(BeZero())
 			})
 		})
 

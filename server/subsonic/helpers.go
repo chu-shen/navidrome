@@ -284,6 +284,11 @@ func osChildFromMediaFile(ctx context.Context, mf model.MediaFile) *responses.Op
 	child.ChannelCount = int32(mf.Channels)
 	child.SamplingRate = int32(mf.SampleRate)
 	child.BitDepth = int32(gg.V(mf.BitDepth))
+	if mf.CueTrack > 0 {
+		child.CueTrack = int32(mf.CueTrack)
+		child.CueStartSample = mf.CueStartSample
+		child.CueEndSample = mf.CueEndSample
+	}
 	child.Genres = toItemGenres(mf.Genres)
 	child.Moods = mf.Tags.Values(model.TagMood)
 	child.Groupings = mf.Tags.Values(model.TagGrouping)

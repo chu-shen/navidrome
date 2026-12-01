@@ -193,6 +193,9 @@ type OpenSubsonicChild struct {
 	Groupings          Array[string]       `xml:"groupings,omitempty"               json:"groupings"`
 	Works              Array[Work]         `xml:"works,omitempty"                   json:"works"`
 	Movements          Array[Movement]     `xml:"movements,omitempty"               json:"movements"`
+	CueTrack           int32               `xml:"cueTrack,attr,omitempty"       json:"cueTrack,omitempty"`
+	CueStartSample     int64               `xml:"cueStartSample,attr,omitempty" json:"cueStartSample,omitempty"`
+	CueEndSample       int64               `xml:"cueEndSample,attr,omitempty"   json:"cueEndSample,omitempty"`
 }
 
 type Songs struct {
