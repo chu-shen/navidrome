@@ -710,6 +710,26 @@ var _ = Describe("ffmpeg", func() {
 				Expect(readTotalSamples(out)).To(Equal(uint64(2 * 44100)))
 			})
 
+			It("accepts a piped input whose path is not a file", func() {
+				in, err := os.Open("tests/fixtures/test.flac")
+				Expect(err).ToNot(HaveOccurred())
+				defer in.Close()
+
+				stream, err := ff.Transcode(GinkgoT().Context(), TranscodeOptions{
+					Command:  "ffmpeg -i %s -map 0:a:0 -v 0 -c:a flac -f flac -",
+					Input:    in,
+					Format:   "flac",
+					FilePath: "/no/such/album.zip/CD/01.flac",
+					Duration: 1,
+				})
+				Expect(err).ToNot(HaveOccurred())
+				defer stream.Close()
+
+				out, err := io.ReadAll(stream)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(string(out[:4])).To(Equal("fLaC"))
+			})
+
 			It("inserts an Info frame on a piped mp3 transcode", func() {
 				stream, err := ff.Transcode(GinkgoT().Context(), TranscodeOptions{
 					Command:  "ffmpeg -i %s -map 0:a:0 -v 0 -b:a 128k -f mp3 -",

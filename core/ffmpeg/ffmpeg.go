@@ -77,11 +77,12 @@ func (e *ffmpeg) Transcode(ctx context.Context, opts TranscodeOptions) (io.ReadC
 	if _, err := ffmpegCmd(); err != nil {
 		return nil, err
 	}
-	if err := fileExists(opts.FilePath); err != nil {
-		return nil, err
-	}
 	if opts.Input != nil {
+		// The input is piped, so FilePath is only a name: it may be a member of an
+		// archive, which does not exist on disk.
 		opts.FilePath = "pipe:0"
+	} else if err := fileExists(opts.FilePath); err != nil {
+		return nil, err
 	}
 	var args []string
 	if isDefaultCommand(opts.Format, opts.Command) {
