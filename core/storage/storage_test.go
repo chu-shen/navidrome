@@ -133,3 +133,25 @@ type fakeS3Storage struct {
 	Storage
 	u url.URL
 }
+
+var _ = Describe("Archive paths", func() {
+	DescribeTable("splits a library path into container and member",
+		func(relPath, archive, member string, isMember bool) {
+			gotArchive, gotMember, ok := SplitArchivePath(relPath)
+			Expect(ok).To(Equal(isMember))
+			Expect(gotArchive).To(Equal(archive))
+			Expect(gotMember).To(Equal(member))
+		},
+		Entry("member at the archive root", "a.rar/01.flac", "a.rar", "01.flac", true),
+		Entry("member in a directory", "未整理/X.rar/CD/01.flac", "未整理/X.rar", "CD/01.flac", true),
+		Entry("zip is a container too", "music/b.zip/x/2.mp3", "music/b.zip", "x/2.mp3", true),
+		Entry("the container itself is not a member", "a.rar", "", "", false),
+		Entry("plain file", "music/01.flac", "", "", false),
+		Entry("archive name only in a directory", "a.rar.dir/01.flac", "", "", false),
+	)
+
+	It("tells a member path from a plain one", func() {
+		Expect(IsArchivePath("未整理/X.rar/CD/01.flac")).To(BeTrue())
+		Expect(IsArchivePath("music/01.flac")).To(BeFalse())
+	})
+})

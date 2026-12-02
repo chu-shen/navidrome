@@ -196,6 +196,7 @@ type OpenSubsonicChild struct {
 	CueTrack           int32               `xml:"cueTrack,attr,omitempty"       json:"cueTrack,omitempty"`
 	CueStartSample     int64               `xml:"cueStartSample,attr,omitempty" json:"cueStartSample,omitempty"`
 	CueEndSample       int64               `xml:"cueEndSample,attr,omitempty"   json:"cueEndSample,omitempty"`
+	ArchiveMember      string              `xml:"archiveMember,attr,omitempty"  json:"archiveMember,omitempty"`
 }
 
 type Songs struct {

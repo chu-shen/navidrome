@@ -28,3 +28,16 @@ func IsArchivePath(relPath string) bool {
 	}
 	return false
 }
+
+// SplitArchivePath splits a library path that leads into an archive into the container's
+// library path and the member's path inside it. ok is false for a path that is not a member.
+func SplitArchivePath(relPath string) (archive, member string, ok bool) {
+	parts := strings.Split(relPath, "/")
+	for i, part := range parts {
+		if !IsArchiveName(part) || i+1 >= len(parts) {
+			continue
+		}
+		return strings.Join(parts[:i+1], "/"), strings.Join(parts[i+1:], "/"), true
+	}
+	return "", "", false
+}

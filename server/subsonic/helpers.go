@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -229,13 +230,18 @@ func childFromMediaFile(ctx context.Context, mf model.MediaFile) responses.Child
 	child.CoverArt = coverArtOrEmpty(mf.CoverArtID(), mf.ImageAbsent)
 	child.ContentType = mf.ContentType()
 
-	// A member inside an archive has no path the client could open, so it always gets the
-	// synthetic one: reporting a real-looking path would send clients to a file that is not
-	// there.
-	if ok && player.ReportRealPath && !storage.IsArchivePath(mf.Path) {
+	// A member inside an archive has no path the client could open, so it reports the
+	// container's path and the member separately and lets the client compose what it needs.
+	child.Path = fakePath(mf)
+	if ok && player.ReportRealPath {
 		child.Path = mf.AbsolutePath()
-	} else {
-		child.Path = fakePath(mf)
+	}
+	archive, member, isMember := storage.SplitArchivePath(mf.Path)
+	if isMember {
+		child.ArchiveMember = member
+		if ok && player.ReportRealPath {
+			child.Path = filepath.Join(mf.LibraryPath, filepath.FromSlash(archive))
+		}
 	}
 	child.DiscNumber = int32(mf.DiscNumber)
 	child.Created = new(mf.RecentlyAddedAt())
@@ -550,3 +556,4 @@ func selectedMusicFolderIds(r *http.Request, required bool) ([]int, error) {
 	// If no musicFolderId is provided, return all libraries the user has access to.
 	return accessibleLibraryIds, nil
 }
+
