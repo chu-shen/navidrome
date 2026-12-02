@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"strconv"
 	"strings"
 
 	"github.com/navidrome/navidrome/core/ffmpeg"
+	"github.com/navidrome/navidrome/core/storage"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/utils/pcmwave"
 )
@@ -21,7 +21,7 @@ func (ms *mediaStreamer) newCUEStream(ctx context.Context, mf *model.MediaFile, 
 	var closer io.Closer
 	switch strings.ToLower(mf.Suffix) {
 	case "wav":
-		f, err := os.Open(mf.AbsolutePath())
+		f, err := storage.OpenFile(mf.LibraryPath, mf.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -30,12 +30,17 @@ func (ms *mediaStreamer) newCUEStream(ctx context.Context, mf *model.MediaFile, 
 			_ = f.Close()
 			return nil, err
 		}
-		source, err = pcmwave.Parse(f, info.Size())
+		raw, ok := f.(io.ReaderAt)
+		if !ok {
+			_ = f.Close()
+			return nil, fmt.Errorf("CUE WAV source must support random access")
+		}
+		source, err = pcmwave.Parse(raw, info.Size())
 		if err != nil {
 			_ = f.Close()
 			return nil, err
 		}
-		input, closer = f, f
+		input, closer = raw, f
 	case "flac", "ape":
 		var err error
 		source, err = ffmpeg.ProbePCM(ctx, mf.AbsolutePath())
@@ -162,3 +167,4 @@ type cueSourceCloser struct {
 }
 
 func (c *cueSourceCloser) Close() error { err := c.Closer.Close(); c.release(); return err }
+

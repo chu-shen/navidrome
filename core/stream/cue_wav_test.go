@@ -38,7 +38,8 @@ func cueWAVFixture(t *testing.T) (model.MediaFile, []byte) {
 	binary.LittleEndian.PutUint32(b.Bytes()[4:], uint32(b.Len()-8))
 	path := filepath.Join(t.TempDir(), "album.wav")
 	require.NoError(t, os.WriteFile(path, b.Bytes(), 0600))
-	return model.MediaFile{ID: "cue", Path: path, Suffix: "wav", CueTrack: 2, CueStartSample: 44100 + 17*588, CueEndSample: 3 * 44100,
+	return model.MediaFile{ID: "cue", Path: "album.wav", LibraryPath: filepath.Dir(path), Suffix: "wav", CueTrack: 2,
+		CueStartSample: 44100 + 17*588, CueEndSample: 3 * 44100,
 		SampleRate: rate, Channels: 2, BitDepth: new(24), Duration: 2 - 17.0/75, Title: "Second", TrackNumber: 2}, pcm
 }
 
@@ -108,7 +109,7 @@ func TestCUEDirectWAVHasNoTranscoderOrCacheDependency(t *testing.T) {
 	mf.Suffix = "ape"
 	_, err = ms.NewStream(t.Context(), &mf, Request{})
 	require.Error(t, err)
-	entries, err := os.ReadDir(filepath.Dir(mf.Path))
+	entries, err := os.ReadDir(mf.LibraryPath)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 }
