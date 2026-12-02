@@ -344,7 +344,12 @@ func (r *playlistRepository) refreshCounters(ctx context.Context, pls *model.Pla
 		From("media_file").
 		Join("playlist_tracks f on f.media_file_id = media_file.id").
 		Where(Eq{"playlist_id": pls.ID})
-	res, err := r.queryOne[struct{ Duration, Size, Count float32 }](ctx, statsSql)
+	// Size and count are exact byte and row totals; float32 would round them away.
+	res, err := r.queryOne[struct {
+		Duration float64
+		Size     int64
+		Count    int64
+	}](ctx, statsSql)
 	if err != nil {
 		return err
 	}
@@ -362,8 +367,8 @@ func (r *playlistRepository) refreshCounters(ctx context.Context, pls *model.Pla
 		return err
 	}
 	pls.SongCount = int(res.Count)
-	pls.Duration = res.Duration
-	pls.Size = int64(res.Size)
+	pls.Duration = float32(res.Duration)
+	pls.Size = res.Size
 	pls.UpdatedAt = now
 	return nil
 }
