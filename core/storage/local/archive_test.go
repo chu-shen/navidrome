@@ -3,6 +3,7 @@ package local
 import (
 	"archive/zip"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -118,5 +119,44 @@ var _ = Describe("archive", func() {
 		Expect(err).To(MatchError(ContainSubstring("file does not exist")))
 		_, err = idx.openMember("CD")
 		Expect(err).To(HaveOccurred())
+	})
+
+	It("presents an archive as a directory tree through the library filesystem", func() {
+		root := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(root, "music"), 0o755)).To(Succeed())
+		writeTestZip(filepath.Join(root, "music", "album.zip"), map[string]string{
+			"CD/01.flac": "hello",
+			"cover.jpg":  "img",
+		})
+		lfs := &localFS{FS: os.DirFS(root), root: root}
+
+		var walked []string
+		Expect(fs.WalkDir(lfs, "music/album.zip", func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			walked = append(walked, p)
+			return nil
+		})).To(Succeed())
+		Expect(walked).To(Equal([]string{
+			"music/album.zip",
+			"music/album.zip/CD",
+			"music/album.zip/CD/01.flac",
+			"music/album.zip/cover.jpg",
+		}))
+
+		info, err := fs.Stat(lfs, "music/album.zip")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.IsDir()).To(BeTrue())
+
+		info, err = fs.Stat(lfs, "music/album.zip/CD/01.flac")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Size()).To(Equal(int64(len("hello"))))
+
+		// The real file still opens normally when a path does not lead into an archive.
+		Expect(os.WriteFile(filepath.Join(root, "music", "plain.flac"), []byte("x"), 0o644)).To(Succeed())
+		plain, err := lfs.Open("music/plain.flac")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plain.Close()).To(Succeed())
 	})
 })

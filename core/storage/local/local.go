@@ -3,9 +3,11 @@ package local
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +25,7 @@ import (
 type localStorage struct {
 	u            url.URL
 	extractor    Extractor
+	newExtractor extractorConstructor
 	resolvedPath string
 	watching     atomic.Bool
 }
@@ -47,7 +50,8 @@ func newLocalStorage(u url.URL) storage.Storage {
 		log.Warn("Error resolving path", "path", u.Path, "err", err)
 		resolvedPath = u.Path
 	}
-	return &localStorage{u: u, extractor: newExtractor(os.DirFS(u.Path), u.Path), resolvedPath: resolvedPath}
+	return &localStorage{u: u, extractor: newExtractor(os.DirFS(u.Path), u.Path), newExtractor: newExtractor,
+		resolvedPath: resolvedPath}
 }
 
 func (s *localStorage) FS() (storage.MusicFS, error) {
@@ -55,13 +59,14 @@ func (s *localStorage) FS() (storage.MusicFS, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("%w: %s", err, path)
 	}
-	return &localFS{FS: os.DirFS(path), extractor: s.extractor, root: path}, nil
+	return &localFS{FS: os.DirFS(path), extractor: s.extractor, newExtractor: s.newExtractor, root: path}, nil
 }
 
 type localFS struct {
 	fs.FS
-	extractor Extractor
-	root      string
+	extractor    Extractor
+	newExtractor extractorConstructor
+	root         string
 	// devices whose statx never reports a birth time (NFS, rclone/FUSE), so we ask each only once
 	noBirthTime sync.Map
 }
@@ -88,23 +93,48 @@ func (lfs *localFS) Lstat(name string) (fs.FileInfo, error) {
 }
 
 func (lfs *localFS) ReadTags(path ...string) (map[string]metadata.Info, error) {
+	// A member lives inside an archive, so its bytes come from this filesystem, not from
+	// os.DirFS. Only paths that reach into an archive need the extra extractor.
+	virtual := map[string]bool{}
+	if lfs.newExtractor != nil && slices.ContainsFunc(path, hasArchiveComponent) {
+		for _, p := range path {
+			if _, _, ok, _ := lfs.archivePath(p); ok {
+				virtual[p] = true
+			}
+		}
+	}
 	res, err := lfs.extractor.Parse(path...)
 	if err != nil {
 		return nil, err
 	}
-	for path, v := range res {
-		if v.FileInfo == nil {
-			info, err := fs.Stat(lfs, path)
-			if err != nil {
-				return nil, err
-			}
-			v.FileInfo = localFileInfo{
-				FileInfo:    info,
-				path:        filepath.Join(lfs.root, filepath.FromSlash(path)),
-				noBirthTime: &lfs.noBirthTime,
-			}
-			res[path] = v
+	if len(virtual) > 0 {
+		extractor := lfs.newExtractor(lfs, lfs.root)
+		members, err := extractor.Parse(slices.Collect(maps.Keys(virtual))...)
+		if err != nil {
+			return nil, err
 		}
+		maps.Copy(res, members)
+	}
+	for path, v := range res {
+		if v.FileInfo != nil {
+			continue
+		}
+		info, err := fs.Stat(lfs, path)
+		if err != nil {
+			return nil, err
+		}
+		// An archive member already reports its own birth time; there is no OS path behind it.
+		if memberInfo, ok := info.(metadata.FileInfo); ok {
+			v.FileInfo = memberInfo
+			res[path] = v
+			continue
+		}
+		v.FileInfo = localFileInfo{
+			FileInfo:    info,
+			path:        filepath.Join(lfs.root, filepath.FromSlash(path)),
+			noBirthTime: &lfs.noBirthTime,
+		}
+		res[path] = v
 	}
 	return res, nil
 }
