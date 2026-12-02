@@ -26,9 +26,9 @@ import (
 )
 
 type MediaFile struct {
-	Annotations  `structs:"-" hash:"ignore"`
-	Bookmarkable `structs:"-" hash:"ignore"`
-	ItemImage    `structs:"-" hash:"ignore"`
+	Annotations  `db:",readonly" hash:"ignore"`
+	Bookmarkable `db:",readonly" hash:"ignore"`
+	ItemImage    `db:",readonly" hash:"ignore"`
 
 	CueTrack       int   `db:"cue_track" json:"-" hash:"ignore"` // 0 is an ordinary file; otherwise the CUE track number
 	CueStartSample int64 `db:"cue_start_sample" json:"-" hash:"ignore"`
