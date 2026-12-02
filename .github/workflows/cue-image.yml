@@ -24,6 +24,12 @@ jobs:
       - name: Download dependencies
         run: go mod download
 
+      # The CUE tests probe and decode real audio, so they need ffmpeg and ffprobe.
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       # Independent from build: a red test still leaves a usable image to deploy.
       - name: Test Go code
         run: go test -shuffle=on -tags netgo,sqlite_fts5 -race $(go list ./... | grep -v '/plugins$')
