@@ -485,6 +485,21 @@ var _ = Describe("LocalStorage", func() {
 		})
 	})
 
+	Describe("ReadTags", func() {
+		It("reads archive members through the archive filesystem, not the one rooted at the path", func() {
+			writeTestZip(filepath.Join(tempDir, "album.zip"), map[string]string{"CD/01.flac": "tagged"})
+			u, err := storage.LocalPathToURL(tempDir)
+			Expect(err).ToNot(HaveOccurred())
+			fsys, err := newLocalStorage(u).FS()
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = fsys.ReadTags("album.zip/CD/01.flac", "cover.jpg")
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(testExtractor.calls).To(Equal([][]string{{"cover.jpg"}, {"album.zip/CD/01.flac"}}))
+		})
+	})
+
 	Describe("Storage registration", func() {
 		It("should register localStorage for file scheme", func() {
 			// This tests the init() function indirectly
@@ -499,9 +514,11 @@ var _ = Describe("LocalStorage", func() {
 type mockTestExtractor struct {
 	results map[string]metadata.Info
 	err     error
+	calls   [][]string
 }
 
 func (m *mockTestExtractor) Parse(files ...string) (map[string]metadata.Info, error) {
+	m.calls = append(m.calls, files)
 	if m.err != nil {
 		return nil, m.err
 	}

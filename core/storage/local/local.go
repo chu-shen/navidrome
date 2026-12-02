@@ -92,20 +92,27 @@ func (lfs *localFS) Lstat(name string) (fs.FileInfo, error) {
 	return fs.Lstat(lfs.FS, name)
 }
 
-func (lfs *localFS) ReadTags(path ...string) (map[string]metadata.Info, error) {
-	// A member lives inside an archive, so its bytes come from this filesystem, not from
-	// os.DirFS. Only paths that reach into an archive need the extra extractor.
+func (lfs *localFS) ReadTags(paths ...string) (map[string]metadata.Info, error) {
+	// A member lives inside an archive, so its bytes come from this filesystem, not from the
+	// extractor rooted at the library path, which cannot open it.
+	var regular []string
 	virtual := map[string]bool{}
-	if lfs.newExtractor != nil && slices.ContainsFunc(path, storage.IsArchivePath) {
-		for _, p := range path {
+	for _, p := range paths {
+		if lfs.newExtractor != nil {
 			if _, _, ok, _ := lfs.archivePath(p); ok {
 				virtual[p] = true
+				continue
 			}
 		}
+		regular = append(regular, p)
 	}
-	res, err := lfs.extractor.Parse(path...)
-	if err != nil {
-		return nil, err
+	res := map[string]metadata.Info{}
+	if len(regular) > 0 {
+		parsed, err := lfs.extractor.Parse(regular...)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(res, parsed)
 	}
 	if len(virtual) > 0 {
 		extractor := lfs.newExtractor(lfs, lfs.root)
