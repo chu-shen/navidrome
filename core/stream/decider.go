@@ -9,6 +9,7 @@ import (
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core/ffmpeg"
+	"github.com/navidrome/navidrome/core/storage"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/request"
@@ -446,6 +447,11 @@ func (s *deciderService) applyCodecLimitations(ctx context.Context, sourceBitrat
 // (in which case the caller should parse mf.ProbeData).
 func (s *deciderService) ensureProbed(ctx context.Context, mf *model.MediaFile) (*ffmpeg.AudioProbeResult, error) {
 	if mf.ProbeData != "" {
+		return nil, nil
+	}
+	// ffprobe opens a path, and an archive member has none. Its tags already carry the
+	// stream properties, so the decision falls back to them.
+	if storage.IsArchivePath(mf.Path) {
 		return nil, nil
 	}
 	if !conf.Server().DevEnableMediaFileProbe {

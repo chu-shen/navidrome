@@ -1371,6 +1371,17 @@ var _ = Describe("Decider", func() {
 			Expect(mf.ProbeData).To(BeEmpty())
 		})
 
+		It("skips ffprobe for a file inside an archive", func() {
+			mf := &model.MediaFile{ID: "probe-5", Suffix: "flac", Path: "Artist/Album.zip/CD/01.flac"}
+			ff.Error = errors.New("ffprobe cannot open a member")
+
+			svc := NewTranscodeDecider(ds, ff).(*deciderService)
+			probe, err := svc.ensureProbed(ctx, mf)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(probe).To(BeNil())
+			Expect(mf.ProbeData).To(BeEmpty())
+		})
+
 		It("skips ffprobe when DevEnableMediaFileProbe is false", func() {
 			conf.Update(func(c *conf.Options) { c.DevEnableMediaFileProbe = false })
 
