@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"time"
 
 	"github.com/go-chi/jwtauth/v5"
@@ -236,6 +237,19 @@ var _ = Describe("helpers", func() {
 			Expect(string(plain)).NotTo(ContainSubstring("cueStartSample"))
 			Expect(string(plain)).NotTo(ContainSubstring("cueEndSample"))
 			Expect(string(plain)).NotTo(ContainSubstring("cueTrack"))
+		})
+
+		It("reports the container path and the member for an archived track", func() {
+			mf := model.MediaFile{ID: "archive", Title: "Song", Album: "Album", AlbumArtist: "Artist",
+				Suffix: "flac", Path: "Artist/Album.zip/CD/01.flac", LibraryPath: "/music"}
+
+			child := childFromMediaFile(context.Background(), mf)
+			Expect(child.ArchiveMember).To(Equal("CD/01.flac"))
+
+			realPath := request.WithPlayer(context.Background(), model.Player{ReportRealPath: true})
+			child = childFromMediaFile(realPath, mf)
+			Expect(child.ArchiveMember).To(Equal("CD/01.flac"))
+			Expect(child.Path).To(Equal(filepath.Join("/music", filepath.FromSlash("Artist/Album.zip"))))
 		})
 
 		var mf model.MediaFile

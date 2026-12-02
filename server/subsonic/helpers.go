@@ -235,11 +235,7 @@ func childFromMediaFile(ctx context.Context, mf model.MediaFile) responses.Child
 	child.Path = fakePath(mf)
 	if ok && player.ReportRealPath {
 		child.Path = mf.AbsolutePath()
-	}
-	archive, member, isMember := storage.SplitArchivePath(mf.Path)
-	if isMember {
-		child.ArchiveMember = member
-		if ok && player.ReportRealPath {
+		if archive, _, isMember := storage.SplitArchivePath(mf.Path); isMember {
 			child.Path = filepath.Join(mf.LibraryPath, filepath.FromSlash(archive))
 		}
 	}
@@ -298,6 +294,9 @@ func osChildFromMediaFile(ctx context.Context, mf model.MediaFile) *responses.Op
 		child.CueTrack = int32(mf.CueTrack)
 		child.CueStartSample = mf.CueStartSample
 		child.CueEndSample = mf.CueEndSample
+	}
+	if _, member, isMember := storage.SplitArchivePath(mf.Path); isMember {
+		child.ArchiveMember = member
 	}
 	child.Genres = toItemGenres(mf.Genres)
 	child.Moods = mf.Tags.Values(model.TagMood)
