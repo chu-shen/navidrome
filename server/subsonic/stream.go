@@ -4,12 +4,12 @@ import (
 	"errors"
 	"mime"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/core"
+	"github.com/navidrome/navidrome/core/storage"
 	"github.com/navidrome/navidrome/db/sqlb"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
@@ -176,7 +176,7 @@ func singleCUESource(tracks model.MediaFiles) *model.MediaFile {
 
 func serveOriginalCUE(w http.ResponseWriter, r *http.Request, mf *model.MediaFile) error {
 	// #nosec G703 -- the authorized media record supplies the scanner-owned path, not a request path.
-	f, err := os.Open(mf.AbsolutePath())
+	f, err := storage.OpenFile(mf.LibraryPath, mf.Path)
 	if err != nil {
 		return err
 	}
@@ -193,3 +193,5 @@ func serveOriginalCUE(w http.ResponseWriter, r *http.Request, mf *model.MediaFil
 	http.ServeContent(w, r, name, info.ModTime(), f)
 	return nil
 }
+
+

@@ -64,14 +64,14 @@ func (d cueArchiveDS) Transcoding() model.TranscodingRepository { return cueArch
 var _ = Describe("CUE archive downloads", func() {
 	It("streams mixed playlist exports with WAV names for APE CUE tracks", func() {
 		ctx := GinkgoT().Context()
-		source, err := filepath.Abs("tests/fixtures/cue-ape/stereo-24.ape")
+		fixtures, err := filepath.Abs("tests/fixtures")
 		Expect(err).NotTo(HaveOccurred())
-		ordinary, err := filepath.Abs("tests/fixtures/test.mp3")
-		Expect(err).NotTo(HaveOccurred())
+		source := "cue-ape/stereo-24.ape"
+		ordinary := "test.mp3"
 		boundary := int64(92 * (96000 / 75))
-		cueTrack := model.MediaFile{ID: "cue", Path: source, Suffix: "ape", CueTrack: 2, CueStartSample: boundary,
+		cueTrack := model.MediaFile{ID: "cue", Path: source, LibraryPath: fixtures, Suffix: "ape", CueTrack: 2, CueStartSample: boundary,
 			SampleRate: 96000, Channels: 2, BitDepth: new(24), Artist: "Artist", Title: "Second", Duration: 3 - 92.0/75}
-		ordinaryTrack := model.MediaFile{ID: "ordinary", Path: ordinary, Suffix: "mp3", Artist: "Other", Title: "Song"}
+		ordinaryTrack := model.MediaFile{ID: "ordinary", Path: ordinary, LibraryPath: fixtures, Suffix: "mp3", Artist: "Other", Title: "Song"}
 		ds := cueArchiveDS{
 			mediaFiles: cueArchiveMediaFiles{},
 			playlists: cueArchivePlaylists{playlist: &model.Playlist{ID: "playlist", Name: "Mixed",
@@ -100,10 +100,11 @@ var _ = Describe("CUE archive downloads", func() {
 		command.Stdin = bytes.NewReader(wav)
 		decoded, err := command.Output()
 		Expect(err).NotTo(HaveOccurred())
-		original, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", source, "-f", "s24le", "-").Output()
+		original, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i",
+			filepath.Join(fixtures, source), "-f", "s24le", "-").Output()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(decoded).To(Equal(original[boundary*6:]))
-		originalMP3, err := os.ReadFile(ordinary)
+		originalMP3, err := os.ReadFile(filepath.Join(fixtures, ordinary))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(read(zr.File[1])).To(Equal(originalMP3))
 		playlist := string(read(zr.File[2]))
@@ -131,7 +132,7 @@ var _ = Describe("CUE archive downloads", func() {
 				if multiDisc {
 					disc = i + 1
 				}
-				tracks = append(tracks, model.MediaFile{ID: fmt.Sprint(i), Path: source, Suffix: sourceFormat,
+				tracks = append(tracks, model.MediaFile{ID: fmt.Sprint(i), Path: "album." + sourceFormat, LibraryPath: dir, Suffix: sourceFormat,
 					Album: "Album/Name", AlbumID: "album", Title: "Same/Title", DiscNumber: disc, TrackNumber: i + 1,
 					CueTrack: i + 1, CueStartSample: int64(i * 44100), CueEndSample: int64((i + 1) * 44100),
 					SampleRate: 44100, Channels: 1, Duration: 1})

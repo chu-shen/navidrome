@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/navidrome/navidrome/core/artwork"
+	"github.com/navidrome/navidrome/core/storage"
 	"github.com/navidrome/navidrome/core/stream"
 	"github.com/navidrome/navidrome/db/sqlb"
 	"github.com/navidrome/navidrome/log"
@@ -286,7 +286,7 @@ func (a *archiver) addFileToZip(ctx context.Context, z *zip.Writer, mf model.Med
 	if mf.CueTrack > 0 || req.Format != "raw" {
 		r, err = a.ms.NewStream(ctx, &mf, req)
 	} else {
-		r, err = os.Open(path)
+		r, err = storage.OpenFile(mf.LibraryPath, mf.Path)
 	}
 	if err != nil {
 		log.Error(ctx, "Error opening file for zipping", "file", path, "format", req.Format, err)
@@ -374,3 +374,5 @@ func coverArtExtension(data []byte) string {
 	}
 	return ""
 }
+
+

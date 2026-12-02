@@ -104,8 +104,8 @@ var _ = Describe("CUE original downloads", func() {
 		source := []byte("fLaC unchanged complete album image")
 		Expect(os.WriteFile(name, source, 0600)).To(Succeed())
 		repo := &cueDownloadMediaFiles{files: model.MediaFiles{
-			{ID: "track1", AlbumID: "album", Path: name, CueTrack: 1},
-			{ID: "track2", AlbumID: "album", Path: name, CueTrack: 2},
+			{ID: "track1", AlbumID: "album", Path: filepath.Base(name), LibraryPath: filepath.Dir(name), CueTrack: 1},
+			{ID: "track2", AlbumID: "album", Path: filepath.Base(name), LibraryPath: filepath.Dir(name), CueTrack: 2},
 		}}
 		ds := cueDownloadDS{mediaFiles: repo, albums: cueDownloadAlbums{albums: model.Albums{{ID: "album", Name: "Album"}}}}
 		archiver := &cueDownloadArchiver{}
