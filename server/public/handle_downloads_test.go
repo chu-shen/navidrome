@@ -154,7 +154,7 @@ var _ = Describe("handleDownloads", func() {
 	})
 
 	It("returns a clean error response when archive generation fails", func() {
-		shareIs(&model.Share{ID: "abc123", Downloadable: true})
+		shareIs(model.Share{ID: "abc123", Downloadable: true})
 		archiver.err = errors.New("track extraction failed")
 		w := makeRequest("abc123")
 		Expect(w.Code).To(Equal(http.StatusInternalServerError))
@@ -164,7 +164,7 @@ var _ = Describe("handleDownloads", func() {
 	})
 
 	It("aborts a failed archive delivery without appending an error document", func() {
-		shareIs(&model.Share{ID: "abc123", Downloadable: true})
+		shareIs(model.Share{ID: "abc123", Downloadable: true})
 		archiver.err = core.ErrArchiveDelivery
 		Expect(func() { makeRequest("abc123") }).To(PanicWith(http.ErrAbortHandler))
 	})

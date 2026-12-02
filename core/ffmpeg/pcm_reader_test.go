@@ -7,10 +7,25 @@ import (
 	"io"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+// resetFFmpeg drops the path resolution cached by earlier specs, which may point at a fake
+// binary. These tests need the real ffmpeg and ffprobe from PATH.
+func resetFFmpeg(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		ffOnce = sync.Once{}
+		ffmpegPath, ffmpegErr = "", nil
+		probeOnce = sync.Once{}
+		probeAvail = false
+	}
+	reset()
+	t.Cleanup(reset)
+}
 
 func pcmFixture(t *testing.T) string {
 	t.Helper()
@@ -20,6 +35,7 @@ func pcmFixture(t *testing.T) string {
 }
 
 func TestPCMReaderReusesDecoderAndReleasesOnSeekAndClose(t *testing.T) {
+	resetFFmpeg(t)
 	path := pcmFixture(t)
 	source, err := ProbePCM(t.Context(), path)
 	require.NoError(t, err)
@@ -50,6 +66,7 @@ func TestPCMReaderReusesDecoderAndReleasesOnSeekAndClose(t *testing.T) {
 }
 
 func TestPCMReaderPropagatesDecoderFailuresAndLimits(t *testing.T) {
+	resetFFmpeg(t)
 	source, err := ProbePCM(t.Context(), pcmFixture(t))
 	require.NoError(t, err)
 	released := 0
@@ -67,6 +84,7 @@ func TestPCMReaderPropagatesDecoderFailuresAndLimits(t *testing.T) {
 }
 
 func TestVirtualWAVLengthsAreAvailableBeforeDecoding(t *testing.T) {
+	resetFFmpeg(t)
 	path := pcmFixture(t)
 	source, err := ProbePCM(t.Context(), path)
 	require.NoError(t, err)

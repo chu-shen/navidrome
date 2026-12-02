@@ -239,11 +239,19 @@ var _ = Describe("Scanner", func() {
 
 		It("retries a CUE refresh after a failed scan", func() {
 			conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = true })
-			mfRepo.GetMissingAndMatchingError = errors.New("CUE refresh interrupted")
+			var fail atomic.Bool
+			fail.Store(true)
+			stubbed := persistencetest.Stub(ds, persistencetest.Repos{
+				MediaFile: func(r model.MediaFileRepository) model.MediaFileRepository {
+					return &failingMissingMatching{MediaFileRepository: r, fail: &fail}
+				},
+			})
+			s = scanner.New(ctx, stubbed, events.NoopBroker(),
+				playlists.NewPlaylists(stubbed, artwork.NewUploader(stubbed)), metrics.NewNoopInstance())
 			Expect(runScanner(ctx, false)).NotTo(Succeed())
 			Expect(ds.Property().Get(ctx, consts.ScannerCUERefreshPendingKey)).To(Equal("true"))
 			Expect(ds.Property().Get(ctx, consts.ScannerCUESheetSupportKey)).To(Equal("false"))
-			mfRepo.GetMissingAndMatchingError = nil
+			fail.Store(false)
 			Expect(runScanner(ctx, false)).To(Succeed())
 			Expect(activeTracks()).To(HaveLen(4))
 			Expect(ds.Property().Get(ctx, consts.ScannerCUERefreshPendingKey)).To(Equal("false"))
@@ -1692,4 +1700,18 @@ type spyArtistRepo struct {
 func (m *spyArtistRepo) RefreshStats(ctx context.Context, allArtists bool) (int64, error) {
 	m.spy.refreshStatsCalls = append(m.spy.refreshStatsCalls, allArtists)
 	return m.ArtistRepository.RefreshStats(ctx, allArtists)
+}
+
+// failingMissingMatching fails the phase-2 lookup while the flag is set, to exercise a scan that
+// aborts with a CUE refresh still pending.
+type failingMissingMatching struct {
+	model.MediaFileRepository
+	fail *atomic.Bool
+}
+
+func (r *failingMissingMatching) GetMissingAndMatching(ctx context.Context, libID int) (model.MediaFileCursor, error) {
+	if r.fail.Load() {
+		return nil, errors.New("CUE refresh interrupted")
+	}
+	return r.MediaFileRepository.GetMissingAndMatching(ctx, libID)
 }

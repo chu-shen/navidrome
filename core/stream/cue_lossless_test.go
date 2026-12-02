@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/navidrome/navidrome/model"
@@ -164,5 +165,5 @@ func TestCUEMultichannelFLACPreservesWAVLayout(t *testing.T) {
 	probe.Stdin = bytes.NewReader(wav)
 	layout, err := probe.Output()
 	require.NoError(t, err)
-	require.Equal(t, "5.1\n", string(layout))
+	require.Equal(t, "5.1", strings.TrimSpace(string(layout)))
 }

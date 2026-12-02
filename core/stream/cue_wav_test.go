@@ -2,6 +2,7 @@ package stream
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -114,7 +115,7 @@ func TestCUEDirectWAVHasNoTranscoderOrCacheDependency(t *testing.T) {
 
 type cueConversionRepo struct{ model.TranscodingRepository }
 
-func (cueConversionRepo) FindByFormat(string) (*model.Transcoding, error) {
+func (cueConversionRepo) FindByFormat(context.Context, string) (*model.Transcoding, error) {
 	return nil, model.ErrNotFound
 }
 

@@ -23,7 +23,7 @@ import (
 
 type cueArchiveTranscodingRepo struct{ model.TranscodingRepository }
 
-func (cueArchiveTranscodingRepo) FindByFormat(format string) (*model.Transcoding, error) {
+func (cueArchiveTranscodingRepo) FindByFormat(_ context.Context, format string) (*model.Transcoding, error) {
 	for _, transcoding := range consts.DefaultTranscodings {
 		if transcoding.TargetFormat == format {
 			return &model.Transcoding{TargetFormat: format, Command: transcoding.Command}, nil

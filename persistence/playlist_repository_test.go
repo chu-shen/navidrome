@@ -65,7 +65,7 @@ var _ = Describe("PlaylistRepository", func() {
 		Expect(ok).To(BeTrue())
 		migration, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../db/migrations/20261129120100_cue_playlist_sizes.sql"))
 		Expect(err).NotTo(HaveOccurred())
-		_, err = sqlb.Expr(strings.Split(string(migration), "-- +goose Down")[0]).Exec(ctx, tx)
+		_, err = sqlb.Expr(sqlb.SQL(strings.Split(string(migration), "-- +goose Down")[0])).Exec(ctx, tx)
 		Expect(err).NotTo(HaveOccurred())
 		upgraded, err := repo.Get(ctx, pls.ID)
 		Expect(err).NotTo(HaveOccurred())
