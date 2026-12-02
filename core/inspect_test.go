@@ -1,6 +1,8 @@
 package core_test
 
 import (
+	"archive/zip"
+	"os"
 	"path/filepath"
 
 	"github.com/navidrome/navidrome/core"
@@ -42,4 +44,32 @@ var _ = Describe("Inspect", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(out.MappedTags.Path).To(Equal(filePath))
 	})
+
+	It("reads a track from inside an archive", func() {
+		dir := GinkgoT().TempDir()
+		writeZip(filepath.Join(dir, "album.zip"), "CD/test.flac", filepath.Join(fixtures, "test.flac"))
+		lib := model.Library{ID: 2, Path: dir, PIDAlbum: "folder"}
+
+		out, err := core.Inspect(GinkgoT().Context(), filepath.Join(dir, "album.zip", "CD", "test.flac"), lib, "")
+
+		Expect(err).ToNot(HaveOccurred())
+		Expect(out.MappedTags.Path).To(Equal("album.zip/CD/test.flac"))
+		Expect(out.MappedTags.Suffix).To(Equal("flac"))
+		Expect(out.RawTags).ToNot(BeEmpty())
+	})
 })
+
+func writeZip(zipPath, member, source string) {
+	GinkgoHelper()
+	data, err := os.ReadFile(source)
+	Expect(err).ToNot(HaveOccurred())
+	f, err := os.Create(zipPath)
+	Expect(err).ToNot(HaveOccurred())
+	defer f.Close()
+	zw := zip.NewWriter(f)
+	w, err := zw.Create(member)
+	Expect(err).ToNot(HaveOccurred())
+	_, err = w.Write(data)
+	Expect(err).ToNot(HaveOccurred())
+	Expect(zw.Close()).To(Succeed())
+}

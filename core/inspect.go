@@ -17,9 +17,9 @@ type InspectOutput struct {
 }
 
 func Inspect(ctx context.Context, filePath string, lib model.Library, folderId string) (*InspectOutput, error) {
-	path, file := filepath.Split(filePath)
+	root, file := storageRoot(lib, filePath)
 
-	s, err := storage.For(path)
+	s, err := storage.For(root)
 	if err != nil {
 		return nil, err
 	}
@@ -48,6 +48,17 @@ func Inspect(ctx context.Context, filePath string, lib model.Library, folderId s
 	}
 
 	return result, nil
+}
+
+// storageRoot returns the filesystem root and the path relative to it. An archive member has
+// no directory of its own on disk, so it can only be read through its library.
+func storageRoot(lib model.Library, filePath string) (root, relPath string) {
+	rel := scannerPath(lib, filePath)
+	if lib.Path != "" && rel != filePath && storage.IsArchivePath(rel) {
+		return lib.Path, rel
+	}
+	root, relPath = filepath.Split(filePath)
+	return root, relPath
 }
 
 // scannerPath returns the path the scanner uses for the file (relative to its library), so
