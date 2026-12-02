@@ -7,7 +7,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/Masterminds/squirrel"
+	"github.com/navidrome/navidrome/db/sqlb"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/metadata"
 	"github.com/navidrome/navidrome/model/metadata/cue"
@@ -69,7 +69,7 @@ var _ = Describe("CUE track persistence", func() {
 			}
 			sheet.File[0].Tracks[0].Title = "Updated first"
 		}
-		stored, err := repo.GetAll(model.QueryOptions{Filters: squirrel.Eq{"media_file.path": source}})
+		stored, err := repo.GetAll(model.QueryOptions{Filters: sqlb.Eq{"media_file.path": source}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stored).To(HaveLen(3))
 	})

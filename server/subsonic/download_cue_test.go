@@ -2,7 +2,6 @@ package subsonic
 
 import (
 	"context"
-	"github.com/Masterminds/squirrel"
 	"io"
 	"mime"
 	"net/http/httptest"
@@ -12,6 +11,7 @@ import (
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/conf/configtest"
 	"github.com/navidrome/navidrome/core"
+	"github.com/navidrome/navidrome/db/sqlb"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/tests"
 	. "github.com/onsi/ginkgo/v2"
@@ -54,7 +54,7 @@ var _ = Describe("CUE original downloads", func() {
 			Expect(params["filename"]).To(Equal("original album.flac"))
 			Expect(archiver.format).To(BeEmpty())
 			if id == "album" {
-				Expect(repo.Options.Filters).To(Equal(squirrel.Eq{"album_id": "album", "missing": false}))
+				Expect(repo.Options.Filters).To(Equal(sqlb.Eq{"album_id": "album", "missing": false}))
 			}
 		} else {
 			Expect(archiver.format).To(Equal("flac"))

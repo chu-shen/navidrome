@@ -109,7 +109,7 @@ var _ = Describe("Scanner", func() {
 			fs.Add("one/album.cue", &fstest.MapFile{Data: []byte(text), ModTime: when}, when)
 		}
 		active := func() model.MediaFiles {
-			tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: squirrel.Eq{"missing": false}, Sort: "track_number"})
+			tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: sqlb.Eq{"missing": false}, Sort: "track_number"})
 			Expect(err).NotTo(HaveOccurred())
 			return tracks
 		}
@@ -147,7 +147,7 @@ var _ = Describe("Scanner", func() {
 		Expect(runScanner(ctx, false)).To(Succeed())
 		conf.Server.Scanner.CUESheetSupport = true
 		Expect(runScanner(ctx, false)).To(Succeed())
-		tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: squirrel.Eq{"missing": false}})
+		tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tracks).To(HaveLen(2))
 		oldID := tracks[0].AlbumID
@@ -159,7 +159,7 @@ var _ = Describe("Scanner", func() {
 			fs.Remove("one/album.cue", time.Now().Add(time.Minute))
 		}
 		Expect(runScanner(ctx, false)).To(Succeed())
-		tracks, err = ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: squirrel.Eq{"missing": false}})
+		tracks, err = ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tracks).To(HaveLen(1))
 		Expect(tracks[0].CueTrack).To(BeZero())
@@ -178,7 +178,7 @@ var _ = Describe("Scanner", func() {
 			"one/album.cue": &fstest.MapFile{Data: []byte("FILE \"" + name + "\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n")},
 		})
 		Expect(runScanner(ctx, false)).To(Succeed())
-		tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: squirrel.Eq{"missing": false}})
+		tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tracks).To(HaveLen(1))
 		Expect(tracks[0].CueTrack).To(BeZero())
@@ -205,7 +205,7 @@ var _ = Describe("Scanner", func() {
 
 		activeTracks := func() model.MediaFiles {
 			GinkgoHelper()
-			tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: squirrel.Eq{"missing": false}})
+			tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
 			Expect(err).NotTo(HaveOccurred())
 			return tracks
 		}
