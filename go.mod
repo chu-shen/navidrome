@@ -17,7 +17,6 @@ require (
 	github.com/djherbis/times v1.6.0
 	github.com/dustin/go-humanize v1.1.0
 	github.com/extism/go-sdk v1.7.1
-	github.com/fatih/structs v1.1.0
 	github.com/gen2brain/webp v0.6.4
 	github.com/getkin/kin-openapi v0.153.0
 	github.com/go-chi/chi/v5 v5.5.0
@@ -44,7 +43,6 @@ require (
 	github.com/onsi/gomega v1.44.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/pmezard/go-difflib v1.0.0
-	github.com/pocketbase/dbx v1.12.0
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/prometheus/client_golang v1.25.0
 	github.com/rjeczalik/notify v0.9.3

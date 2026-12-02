@@ -10,20 +10,20 @@ import (
 	"github.com/deluan/rest"
 	"github.com/navidrome/navidrome/consts"
 	. "github.com/navidrome/navidrome/db/sqlb"
+	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/id"
-	"github.com/pocketbase/dbx"
 )
 
 type playerRepository struct {
 	sqlRepository
 }
 
-func NewPlayerRepository(db dbx.Builder) model.PlayerRepository {
+func NewPlayerRepository(db sqlrun.Runner) model.PlayerRepository {
 	r := &playerRepository{}
 	r.db = db
 	r.tableName = "player"
-	r.registerModel(&model.Player{}, map[string]filterFunc{
+	r.registerModel[model.Player](map[string]filterFunc{
 		"name":      containsFilter("player.name"),
 		"hasapikey": hasAPIKeyFilter,
 	})
@@ -54,8 +54,7 @@ func (r *playerRepository) selectPlayer(ctx context.Context, options ...model.Qu
 
 func (r *playerRepository) Get(ctx context.Context, id string) (*model.Player, error) {
 	sel := r.selectPlayer(ctx).Where(Eq{"player.id": id})
-	var res model.Player
-	err := r.queryOne(ctx, sel, &res)
+	res, err := r.queryOne[model.Player](ctx, sel)
 	return &res, err
 }
 
@@ -65,8 +64,7 @@ func (r *playerRepository) FindMatch(ctx context.Context, userId, client, userAg
 		Eq{"user_agent": userAgent},
 		Eq{"user_id": userId},
 	})
-	var res model.Player
-	err := r.queryOne(ctx, sel, &res)
+	res, err := r.queryOne[model.Player](ctx, sel)
 	return &res, err
 }
 
@@ -81,11 +79,10 @@ func (r *playerRepository) CountByClient(ctx context.Context, options ...model.Q
 			"case when client = 'NavidromeUI' then name else client end as player",
 			"count(*) as count",
 		).GroupBy("client")
-	var res []struct {
+	res, err := r.queryAll[[]struct {
 		Player string
 		Count  int64
-	}
-	err := r.queryAll(ctx, sel, &res)
+	}](ctx, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -106,16 +103,13 @@ func (r *playerRepository) Count(ctx context.Context, options ...rest.QueryOptio
 
 func (r *playerRepository) Read(ctx context.Context, id string) (*model.Player, error) {
 	sel := r.newRestSelect(ctx).Where(Eq{"player.id": id})
-	var res model.Player
-	err := r.queryOne(ctx, sel, &res)
+	res, err := r.queryOne[model.Player](ctx, sel)
 	return &res, err
 }
 
 func (r *playerRepository) ReadAll(ctx context.Context, options ...rest.QueryOptions) ([]model.Player, error) {
 	sel := r.newRestSelect(ctx, r.parseRestOptions(ctx, options...))
-	res := model.Players{}
-	err := r.queryAll(ctx, sel, &res)
-	return res, err
+	return r.queryAll[model.Players](ctx, sel)
 }
 
 var apiKeyFormat = regexp.MustCompile(`^` + consts.APIKeyPrefix + `[0-9A-Za-z]{22}$`)
@@ -146,7 +140,7 @@ func (r *playerRepository) Save(ctx context.Context, t *model.Player) (string, e
 	if err := validateAPIKey(*t.APIKey); err != nil {
 		return "", err
 	}
-	values, err := toSQLArgs(t)
+	values, err := sqlrun.ColumnValues(t)
 	if err != nil {
 		return "", err
 	}
@@ -170,21 +164,12 @@ func (r *playerRepository) Update(ctx context.Context, id string, entity model.P
 		return r.updateOwned(ctx, id, t, cols...)
 	}
 	// The key and the other columns are two writes; commit both or neither
-	return r.inTx(func(tx *playerRepository) error {
-		if err := tx.SetAPIKey(ctx, id, *t.APIKey); err != nil {
+	return sqlrun.InTx(context.WithoutCancel(ctx), r.db, func(tx sqlrun.Runner) error {
+		repo := NewPlayerRepository(tx).(*playerRepository)
+		if err := repo.SetAPIKey(ctx, id, *t.APIKey); err != nil {
 			return err
 		}
-		return tx.updateOwned(ctx, id, t, cols...)
-	})
-}
-
-func (r *playerRepository) inTx(block func(tx *playerRepository) error) error {
-	conn, ok := r.db.(*dbx.DB)
-	if !ok {
-		return block(r) // already inside a transaction
-	}
-	return conn.Transactional(func(tx *dbx.Tx) error {
-		return block(NewPlayerRepository(tx).(*playerRepository))
+		return repo.updateOwned(ctx, id, t, cols...)
 	})
 }
 
@@ -201,8 +186,8 @@ func hashAPIKey(key string) string {
 
 func (r *playerRepository) FindByAPIKey(ctx context.Context, key string) (*model.Player, error) {
 	sel := r.selectPlayer(ctx).Where(Eq{"player.api_key_hash": hashAPIKey(key)})
-	var res model.Player
-	if err := r.queryOne(ctx, sel, &res); err != nil {
+	res, err := r.queryOne[model.Player](ctx, sel)
+	if err != nil {
 		return nil, err
 	}
 	return &res, nil

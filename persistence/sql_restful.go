@@ -5,12 +5,13 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/deluan/rest"
-	"github.com/fatih/structs"
 	. "github.com/navidrome/navidrome/db/sqlb"
+	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 )
@@ -145,27 +146,17 @@ var (
 	mutex     sync.RWMutex
 )
 
-func registerModelWhiteList(instance any) fieldWhiteListedFunc {
-	name := reflect.TypeOf(instance).String()
-	registerFieldWhiteList(name, instance)
-	return getFieldWhiteListedFunc(name)
-}
-
-func registerFieldWhiteList(name string, instance any) {
+func registerModelWhiteList[T any]() fieldWhiteListedFunc {
+	name := reflect.TypeFor[T]().String()
 	mutex.Lock()
 	defer mutex.Unlock()
-	if whiteList[name] != nil {
-		return
+	if whiteList[name] == nil {
+		whiteList[name] = map[string]struct{}{}
+		for _, col := range slices.Concat(sqlrun.Columns[T](), sqlrun.Columns[model.Annotations]()) {
+			whiteList[name][string(col)] = struct{}{}
+		}
 	}
-	m := structs.Map(instance)
-	whiteList[name] = map[string]struct{}{}
-	for k := range m {
-		whiteList[name][toSnakeCase(k)] = struct{}{}
-	}
-	ma := structs.Map(model.Annotations{})
-	for k := range ma {
-		whiteList[name][toSnakeCase(k)] = struct{}{}
-	}
+	return getFieldWhiteListedFunc(name)
 }
 
 type fieldWhiteListedFunc func(field string) bool

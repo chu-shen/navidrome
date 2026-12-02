@@ -16,12 +16,12 @@ import (
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
 	. "github.com/navidrome/navidrome/db/sqlb"
+	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/utils"
 	"github.com/navidrome/navidrome/utils/slice"
 	"github.com/navidrome/navidrome/utils/str"
-	"github.com/pocketbase/dbx"
 )
 
 type artistRepository struct {
@@ -30,9 +30,9 @@ type artistRepository struct {
 }
 
 type dbArtist struct {
-	*model.Artist    `structs:",flatten"`
-	SimilarArtists   string `structs:"-" json:"-"`
-	LibraryStatsJSON string `structs:"-" json:"-"`
+	*model.Artist
+	SimilarArtists   string `db:",readonly" json:"-"`
+	LibraryStatsJSON string `db:",readonly" json:"-"`
 }
 
 type dbSimilarArtist struct {
@@ -97,7 +97,7 @@ func (a *dbArtist) PostScan() error {
 	return nil
 }
 
-func (a *dbArtist) PostMapArgs(m map[string]any) error {
+func (a *dbArtist) PostValues(m map[SQL]any) error {
 	sa := make([]dbSimilarArtist, 0)
 	for _, s := range a.Artist.SimilarArtists {
 		sa = append(sa, dbSimilarArtist{ID: s.ID, Name: s.Name})
@@ -111,15 +111,6 @@ func (a *dbArtist) PostMapArgs(m map[string]any) error {
 	// in phase_1_folders.go, or rescans will never update it (how search_normalized went stale).
 	m["full_text"] = formatFullText(a.Name, a.SortArtistName)
 	m["search_normalized"] = str.NormalizeForFTS(a.Name)
-
-	// Do not override the sort_artist_name and mbz_artist_id fields if they are empty
-	// TODO: Better way to handle this?
-	if v, ok := m["sort_artist_name"]; !ok || v.(string) == "" {
-		delete(m, "sort_artist_name")
-	}
-	if v, ok := m["mbz_artist_id"]; !ok || v.(string) == "" {
-		delete(m, "mbz_artist_id")
-	}
 	return nil
 }
 
@@ -133,12 +124,12 @@ func (dba dbArtists) toModels() model.Artists {
 	return res
 }
 
-func NewArtistRepository(db dbx.Builder) model.ArtistRepository {
+func NewArtistRepository(db sqlrun.Runner) model.ArtistRepository {
 	r := &artistRepository{}
 	r.db = db
 	r.indexGroups = utils.ParseIndexGroups(conf.Server().IndexGroups)
 	r.tableName = "artist" // To be used by the idFilter below
-	r.registerModel(&model.Artist{}, map[string]filterFunc{
+	r.registerModel[model.Artist](map[string]filterFunc{
 		"id":         idFilter(r.tableName),
 		"name":       fullTextFilter(r.tableName, "mbz_artist_id"),
 		"starred":    annotationBoolFilter("starred"),
@@ -236,9 +227,8 @@ func (r *artistRepository) Exists(ctx context.Context, id string) (bool, error) 
 	query := r.newSelect(ctx).Columns("count(distinct artist.id) as exist").Where(Eq{"artist.id": id})
 	query = r.applyLibraryFilterToArtistQuery(ctx, query)
 
-	var res struct{ Exist int64 }
-	err := r.queryOne(ctx, query, &res)
-	return res.Exist > 0, err
+	n, err := r.queryValue[int64](ctx, query)
+	return n > 0, err
 }
 
 func (r *artistRepository) Put(ctx context.Context, a *model.Artist, colsToUpdate ...string) error {
@@ -259,8 +249,8 @@ func (r *artistRepository) UpdateExternalInfo(ctx context.Context, a *model.Arti
 
 func (r *artistRepository) Get(ctx context.Context, id string) (*model.Artist, error) {
 	sel := r.selectArtist(ctx).Where(Eq{"artist.id": id})
-	var dba dbArtists
-	if err := r.queryAll(ctx, sel, &dba); err != nil {
+	dba, err := r.queryAll[dbArtists](ctx, sel)
+	if err != nil {
 		return nil, err
 	}
 	if len(dba) == 0 {
@@ -273,8 +263,7 @@ func (r *artistRepository) Get(ctx context.Context, id string) (*model.Artist, e
 
 func (r *artistRepository) GetAll(ctx context.Context, options ...model.QueryOptions) (model.Artists, error) {
 	sel := r.selectArtist(ctx, options...)
-	var dba dbArtists
-	err := r.queryAll(ctx, sel, &dba)
+	dba, err := r.queryAll[dbArtists](ctx, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -290,9 +279,7 @@ func (r *artistRepository) getAllIDs(ctx context.Context, options ...model.Query
 	if filtersNeedAnnotation(sq) {
 		sq = r.withAnnotation(ctx, sq, "artist.id")
 	}
-	ids := []string{}
-	err := r.queryAllSlice(ctx, sq, &ids)
-	return ids, err
+	return sqlrun.Column[string](ctx, r.db, sq)
 }
 
 // hydrateArtwork fills each artist's ImageHash/ImageAbsent from one batched item_artwork lookup.
@@ -379,8 +366,8 @@ func (r *artistRepository) purgeEmpty(ctx context.Context) error {
 	sel := Select("uploaded_image").From(r.tableName).
 		Where(orphanFilter).
 		Where(Expr("uploaded_image != ''"))
-	var imageFiles []string
-	if err := r.queryAllSlice(ctx, sel, &imageFiles); err != nil && !errors.Is(err, model.ErrNotFound) {
+	imageFiles, err := sqlrun.Column[string](ctx, r.db, sel)
+	if err != nil && !errors.Is(err, model.ErrNotFound) {
 		return fmt.Errorf("collecting artist images for cleanup: %w", err)
 	}
 
@@ -472,21 +459,19 @@ on conflict (user_id, item_id, item_type) do update
 // This method now calculates per-library statistics and stores them in the library_artist junction table.
 func (r *artistRepository) RefreshStats(ctx context.Context, allArtists bool) (int64, error) {
 	var allTouchedArtistIDs []string
+	var err error
 	if allArtists {
 		// Refresh stats for all artists
-		const allArtistsQuerySQL = `SELECT DISTINCT id FROM artist WHERE id <> ''`
-		if err := r.db.NewQuery(allArtistsQuerySQL).Column(&allTouchedArtistIDs); err != nil {
+		sq := Select("DISTINCT id").From("artist").Where(NotEq{"id": ""})
+		if allTouchedArtistIDs, err = sqlrun.Column[string](ctx, r.db, sq); err != nil {
 			return 0, fmt.Errorf("fetching all artist IDs: %w", err)
 		}
 		log.Debug(ctx, "RefreshStats: Refreshing all artists.", "count", len(allTouchedArtistIDs))
 	} else {
 		// Only refresh artists with updated timestamps
-		const touchedArtistsQuerySQL = `
-        SELECT DISTINCT id
-        FROM artist
-        WHERE updated_at > (SELECT last_scan_at FROM library ORDER BY last_scan_at ASC LIMIT 1)
-        `
-		if err := r.db.NewQuery(touchedArtistsQuerySQL).Column(&allTouchedArtistIDs); err != nil {
+		sq := Select("DISTINCT id").From("artist").
+			Where(Expr("updated_at > (SELECT last_scan_at FROM library ORDER BY last_scan_at ASC LIMIT 1)"))
+		if allTouchedArtistIDs, err = sqlrun.Column[string](ctx, r.db, sq); err != nil {
 			return 0, fmt.Errorf("fetching touched artist IDs: %w", err)
 		}
 		log.Debug(ctx, "RefreshStats: Refreshing touched artists.", "count", len(allTouchedArtistIDs))
@@ -651,8 +636,7 @@ func (r *artistRepository) Search(ctx context.Context, q string, options ...mode
 		// so stats and the LIKE ranking cover only the scoped libraries.
 		sq = sq.Where(artistLibraryIdFilter("library_id", scope))
 	}
-	var res dbArtists
-	err := r.doSearch(ctx, sq, q, &res, r.searchCfg(scope), opts)
+	res, err := r.doSearch[dbArtists](ctx, sq, q, r.searchCfg(scope), opts)
 	if err != nil {
 		return nil, fmt.Errorf("searching artist %q: %w", q, err)
 	}

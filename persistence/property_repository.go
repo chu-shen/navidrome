@@ -5,15 +5,15 @@ import (
 	"errors"
 
 	. "github.com/navidrome/navidrome/db/sqlb"
+	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/model"
-	"github.com/pocketbase/dbx"
 )
 
 type propertyRepository struct {
 	sqlRepository
 }
 
-func NewPropertyRepository(db dbx.Builder) model.PropertyRepository {
+func NewPropertyRepository(db sqlrun.Runner) model.PropertyRepository {
 	r := &propertyRepository{}
 	r.db = db
 	r.tableName = "property"
@@ -36,10 +36,9 @@ func (r propertyRepository) Put(ctx context.Context, id string, value string) er
 
 func (r propertyRepository) Get(ctx context.Context, id string) (string, error) {
 	sel := Select("value").From(r.tableName).Where(Eq{"id": id})
-	resp := struct {
+	resp, err := r.queryOne[struct {
 		Value string
-	}{}
-	err := r.queryOne(ctx, sel, &resp)
+	}](ctx, sel)
 	if err != nil {
 		return "", err
 	}

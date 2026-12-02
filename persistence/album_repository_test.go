@@ -12,6 +12,7 @@ import (
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/db/sqlb"
+	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/id"
 	"github.com/navidrome/navidrome/model/request"
@@ -23,10 +24,10 @@ import (
 // rawColumn returns a column exactly as stored, bypassing go-sqlite3's decoding of
 // `datetime` columns into time.Time.
 func rawColumn(ctx context.Context, r sqlRepository, id string, column sqlb.SQL) string {
-	var res struct{ Value string }
 	sel := sqlb.Select("cast(" + column + " as text) as value").
 		From(r.tableName).Where(sqlb.Eq{"id": id})
-	ExpectWithOffset(1, r.queryOne(ctx, sel, &res)).To(Succeed())
+	res, err := r.queryOne[struct{ Value string }](ctx, sel)
+	ExpectWithOffset(1, err).ToNot(HaveOccurred())
 	return res.Value
 }
 
@@ -36,7 +37,7 @@ var _ = Describe("AlbumRepository", func() {
 
 	BeforeEach(func() {
 		ctx = request.WithUser(GinkgoT().Context(), model.User{ID: "userid", UserName: "johndoe"})
-		albumRepo = NewAlbumRepository(GetDBXBuilder()).(*albumRepository)
+		albumRepo = NewAlbumRepository(testDB()).(*albumRepository)
 	})
 
 	Describe("natural sorting", func() {
@@ -62,7 +63,7 @@ var _ = Describe("AlbumRepository", func() {
 					c.EnableNaturalSorting = naturalSorting
 					c.PreferSortTags = preferSortTags
 				})
-				albumRepo = NewAlbumRepository(GetDBXBuilder()).(*albumRepository)
+				albumRepo = NewAlbumRepository(testDB()).(*albumRepository)
 				albums, err := albumRepo.GetAll(ctx, model.QueryOptions{
 					Sort: "name", Filters: sqlb.Eq{"album.id": ids},
 				})
@@ -198,8 +199,8 @@ var _ = Describe("AlbumRepository", func() {
 
 	Describe("GetSoleAlbumArtistIDsInSubtrees", func() {
 		It("returns the sole album artists of albums with folders in the subtree", func() {
-			folderRepo := newFolderRepository(GetDBXBuilder())
-			lib, err := NewLibraryRepository(GetDBXBuilder()).Get(ctx, 1)
+			folderRepo := newFolderRepository(testDB())
+			lib, err := NewLibraryRepository(testDB()).Get(ctx, 1)
 			Expect(err).ToNot(HaveOccurred())
 			inTree := model.NewFolder(*lib, "SubtreeAlbums/Artist")
 			outTree := model.NewFolder(*lib, "OtherTree/Artist")
@@ -217,8 +218,8 @@ var _ = Describe("AlbumRepository", func() {
 				Expect(albumRepo.Put(ctx, &al)).To(Succeed())
 			}
 			DeferCleanup(func() {
-				_, _ = GetDBXBuilder().NewQuery("DELETE FROM album WHERE id LIKE 'subtree-%'").Execute()
-				_, _ = GetDBXBuilder().NewQuery("DELETE FROM folder WHERE path LIKE 'SubtreeAlbums%' OR path LIKE 'OtherTree%'").Execute()
+				_, _ = sqlrun.Exec(ctx, testDB(), sqlb.Expr("DELETE FROM album WHERE id LIKE 'subtree-%'"))
+				_, _ = sqlrun.Exec(ctx, testDB(), sqlb.Expr("DELETE FROM folder WHERE path LIKE 'SubtreeAlbums%' OR path LIKE 'OtherTree%'"))
 			})
 
 			ids, err := albumRepo.GetSoleAlbumArtistIDsInSubtrees(ctx, *lib, "SubtreeAlbums")
@@ -227,7 +228,7 @@ var _ = Describe("AlbumRepository", func() {
 		})
 
 		It("stays under SQLite's expression tree depth limit with many paths", func() {
-			lib, err := NewLibraryRepository(GetDBXBuilder()).Get(ctx, 1)
+			lib, err := NewLibraryRepository(testDB()).Get(ctx, 1)
 			Expect(err).ToNot(HaveOccurred())
 			paths := make([]string, 200)
 			for i := range paths {
@@ -239,7 +240,7 @@ var _ = Describe("AlbumRepository", func() {
 		})
 
 		It("returns nothing when given no paths", func() {
-			lib, err := NewLibraryRepository(GetDBXBuilder()).Get(ctx, 1)
+			lib, err := NewLibraryRepository(testDB()).Get(ctx, 1)
 			Expect(err).ToNot(HaveOccurred())
 			ids, err := albumRepo.GetSoleAlbumArtistIDsInSubtrees(ctx, *lib)
 			Expect(err).ToNot(HaveOccurred())
@@ -257,7 +258,7 @@ var _ = Describe("AlbumRepository", func() {
 			Expect(albumRepo.Put(ctx, &sole)).To(Succeed())
 			Expect(albumRepo.Put(ctx, &duo)).To(Succeed())
 			DeferCleanup(func() {
-				_, _ = GetDBXBuilder().NewQuery("DELETE FROM album WHERE id IN ('sole-artist-al', 'duo-artist-al')").Execute()
+				_, _ = sqlrun.Exec(ctx, testDB(), sqlb.Expr("DELETE FROM album WHERE id IN ('sole-artist-al', 'duo-artist-al')"))
 			})
 
 			als, err := albumRepo.GetAll(ctx, model.QueryOptions{Filters: SoleAlbumArtistFilter("2")})
@@ -690,13 +691,13 @@ var _ = Describe("AlbumRepository", func() {
 		var (
 			a    model.Album
 			dba  *dbAlbum
-			args map[string]any
+			args map[sqlb.SQL]any
 		)
 
 		BeforeEach(func() {
 			a = al(model.Album{ID: "1", Name: "name"})
 			dba = &dbAlbum{Album: &a, Participants: "{}"}
-			args = make(map[string]any)
+			args = make(map[sqlb.SQL]any)
 		})
 
 		Describe("PostScan", func() {
@@ -741,16 +742,16 @@ var _ = Describe("AlbumRepository", func() {
 			})
 		})
 
-		Describe("PostMapArgs", func() {
+		Describe("PostValues", func() {
 			It("maps full_text correctly", func() {
-				Expect(dba.PostMapArgs(args)).To(Succeed())
-				Expect(args).To(HaveKeyWithValue("full_text", " name"))
+				Expect(dba.PostValues(args)).To(Succeed())
+				Expect(args).To(HaveKeyWithValue(sqlb.SQL("full_text"), " name"))
 			})
 
 			It("maps tags correctly", func() {
 				dba.Album.Tags = model.Tags{"genre": {"rock", "pop"}, "mood": {"happy"}}
-				Expect(dba.PostMapArgs(args)).To(Succeed())
-				Expect(args).To(HaveKeyWithValue("tags",
+				Expect(dba.PostValues(args)).To(Succeed())
+				Expect(args).To(HaveKeyWithValue(sqlb.SQL("tags"),
 					`{"genre":[{"id":"5qDZoz1FBC36K73YeoJ2lF","value":"rock"},{"id":"4H0KjnlS2ob9nKLL0zHOqB",`+
 						`"value":"pop"}],"mood":[{"id":"1F4tmb516DIlHKFT1KzE1Z","value":"happy"}]}`,
 				))
@@ -761,9 +762,9 @@ var _ = Describe("AlbumRepository", func() {
 					model.RoleAlbumArtist: model.ParticipantList{_p("AA1", "AlbumArtist1")},
 					model.RoleComposer:    model.ParticipantList{{ID: "C1", Name: "Composer1", SubRole: "composer"}},
 				}
-				Expect(dba.PostMapArgs(args)).To(Succeed())
+				Expect(dba.PostValues(args)).To(Succeed())
 				Expect(args).To(HaveKeyWithValue(
-					"participants",
+					sqlb.SQL("participants"),
 					`{"albumartist":[{"id":"AA1","name":"AlbumArtist1"}],`+
 						`"composer":[{"id":"C1","name":"Composer1","subRole":"composer"}]}`,
 				))
@@ -771,14 +772,14 @@ var _ = Describe("AlbumRepository", func() {
 
 			It("maps discs correctly", func() {
 				dba.Album.Discs = model.Discs{1: "disc1", 2: "disc2"}
-				Expect(dba.PostMapArgs(args)).To(Succeed())
-				Expect(args).To(HaveKeyWithValue("discs", `{"1":"disc1","2":"disc2"}`))
+				Expect(dba.PostValues(args)).To(Succeed())
+				Expect(args).To(HaveKeyWithValue(sqlb.SQL("discs"), `{"1":"disc1","2":"disc2"}`))
 			})
 
 			It("maps paths correctly", func() {
 				dba.Album.FolderIDs = []string{"folder1", "folder2"}
-				Expect(dba.PostMapArgs(args)).To(Succeed())
-				Expect(args).To(HaveKeyWithValue("folder_ids", `["folder1","folder2"]`))
+				Expect(dba.PostValues(args)).To(Succeed())
+				Expect(args).To(HaveKeyWithValue(sqlb.SQL("folder_ids"), `["folder1","folder2"]`))
 			})
 		})
 	})
@@ -857,19 +858,18 @@ var _ = Describe("AlbumRepository", func() {
 
 		BeforeEach(func() {
 			artistCtx = request.WithUser(ctx, adminUser)
-			artistRepo = NewArtistRepository(GetDBXBuilder()).(*artistRepository)
+			artistRepo = NewArtistRepository(testDB()).(*artistRepository)
 		})
 
 		// Helper to verify album_artists records
 		verifyAlbumArtists := func(albumID string, expected []albumArtistRecord) {
 			GinkgoHelper()
-			var actual []albumArtistRecord
 			sq := sqlb.Select("artist_id", "role", "sub_role").
 				From("album_artists").
 				Where(sqlb.Eq{"album_id": albumID}).
 				OrderBy("role", "artist_id", "sub_role")
 
-			err := albumRepo.queryAll(ctx, sq, &actual)
+			actual, err := albumRepo.queryAll[[]albumArtistRecord](ctx, sq)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(actual).To(Equal(expected))
 		}

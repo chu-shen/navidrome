@@ -8,17 +8,17 @@ import (
 	"time"
 
 	. "github.com/navidrome/navidrome/db/sqlb"
+	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/utils/slice"
-	"github.com/pocketbase/dbx"
 )
 
 type playQueueRepository struct {
 	sqlRepository
 }
 
-func NewPlayQueueRepository(db dbx.Builder) model.PlayQueueRepository {
+func NewPlayQueueRepository(db sqlrun.Runner) model.PlayQueueRepository {
 	r := &playQueueRepository{}
 	r.db = db
 	r.tableName = "playqueue"
@@ -26,14 +26,14 @@ func NewPlayQueueRepository(db dbx.Builder) model.PlayQueueRepository {
 }
 
 type playQueue struct {
-	ID        string    `structs:"id"`
-	UserID    string    `structs:"user_id"`
-	Current   int       `structs:"current"`
-	Position  int64     `structs:"position"`
-	ChangedBy string    `structs:"changed_by"`
-	Items     string    `structs:"items"`
-	CreatedAt time.Time `structs:"created_at"`
-	UpdatedAt time.Time `structs:"updated_at"`
+	ID        string    `db:"id"`
+	UserID    string    `db:"user_id"`
+	Current   int       `db:"current"`
+	Position  int64     `db:"position"`
+	ChangedBy string    `db:"changed_by"`
+	Items     string    `db:"items"`
+	CreatedAt time.Time `db:"created_at"`
+	UpdatedAt time.Time `db:"updated_at"`
 }
 
 func (r *playQueueRepository) Store(ctx context.Context, q *model.PlayQueue, colNames ...string) error {
@@ -68,7 +68,7 @@ func (r *playQueueRepository) Store(ctx context.Context, q *model.PlayQueue, col
 		pq.CreatedAt = time.Now()
 	}
 	pq.UpdatedAt = time.Now()
-	_, err = r.put(ctx, pq.ID, pq, colNames...)
+	_, err = r.put(ctx, pq.ID, &pq, colNames...)
 	if err != nil {
 		log.Error(ctx, "Error saving playqueue", "user", u.UserName, err)
 		return err
@@ -78,8 +78,7 @@ func (r *playQueueRepository) Store(ctx context.Context, q *model.PlayQueue, col
 
 func (r *playQueueRepository) RetrieveWithMediaFiles(ctx context.Context, userId string) (*model.PlayQueue, error) {
 	sel := r.newSelect(ctx).Columns("*").Where(Eq{"user_id": userId})
-	var res playQueue
-	err := r.queryOne(ctx, sel, &res)
+	res, err := r.queryOne[playQueue](ctx, sel)
 	q := r.toModel(&res)
 	stored := q.Items
 	var loadErr error
@@ -114,8 +113,7 @@ func remapCurrent(stored, loaded model.MediaFiles, current int, position int64) 
 
 func (r *playQueueRepository) Retrieve(ctx context.Context, userId string) (*model.PlayQueue, error) {
 	sel := r.newSelect(ctx).Columns("*").Where(Eq{"user_id": userId})
-	var res playQueue
-	err := r.queryOne(ctx, sel, &res)
+	res, err := r.queryOne[playQueue](ctx, sel)
 	return new(r.toModel(&res)), err
 }
 

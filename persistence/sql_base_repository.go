@@ -6,22 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"reflect"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/deluan/rest"
 	"github.com/navidrome/navidrome/conf"
-	"github.com/navidrome/navidrome/db"
 	. "github.com/navidrome/navidrome/db/sqlb"
+	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	id2 "github.com/navidrome/navidrome/model/id"
 	"github.com/navidrome/navidrome/model/request"
 	"github.com/navidrome/navidrome/utils/hasher"
 	"github.com/navidrome/navidrome/utils/slice"
-	"github.com/pocketbase/dbx"
 	"github.com/zeebo/xxh3"
 )
 
@@ -38,7 +34,7 @@ import (
 // defined in the mappings will be allowed.
 type sqlRepository struct {
 	tableName SQL
-	db        dbx.Builder
+	db        sqlrun.Runner
 
 	// Do not set these fields manually, they are set by the registerModel method
 	filterMappings     map[string]filterFunc
@@ -100,8 +96,8 @@ func (r sqlRepository) ownedRow(ctx context.Context, rowID string, access writeA
 	return r.addRestriction(ctx, Eq{"id": rowID})
 }
 
-func (r *sqlRepository) registerModel(instance any, filters map[string]filterFunc) {
-	r.isFieldWhiteListed = registerModelWhiteList(instance)
+func (r *sqlRepository) registerModel[T any](filters map[string]filterFunc) {
+	r.isFieldWhiteListed = registerModelWhiteList[T]()
 	r.filterMappings = filters
 }
 
@@ -329,12 +325,11 @@ func (r sqlRepository) userSeesAllLibraries(ctx context.Context, visible []int) 
 	if user.IsAdmin || user.ID == invalidUserId {
 		return true // visible is the whole library table
 	}
-	var res struct{ Count int64 }
-	err := r.queryOne(ctx, Select("count(*) as count").From("library"), &res)
-	if err != nil || res.Count == 0 {
+	n, err := r.queryValue[int64](ctx, Select("count(*) as count").From("library"))
+	if err != nil || n == 0 {
 		return false
 	}
-	return int64(len(visible)) == res.Count
+	return int64(len(visible)) == n
 }
 
 // visibleLibraryIDs returns the libraries the current user can see: all libraries for admin and
@@ -342,9 +337,7 @@ func (r sqlRepository) userSeesAllLibraries(ctx context.Context, visible []int) 
 func (r sqlRepository) visibleLibraryIDs(ctx context.Context) ([]int, error) {
 	user := loggedUser(ctx)
 	if user.IsAdmin || user.ID == invalidUserId {
-		var ids []int
-		err := r.queryAllSlice(ctx, Select("id").From("library"), &ids)
-		return ids, err
+		return sqlrun.Column[int](ctx, r.db, Select("id").From("library"))
 	}
 	return slice.Map(user.Libraries, func(lib model.Library) int { return lib.ID }), nil
 }
@@ -372,51 +365,36 @@ func (r sqlRepository) resetSeededRandom(ctx context.Context, options []model.Qu
 	options[0].Seed = hasher.CurrentSeed(key)
 }
 
+// executeSQL runs sq and returns how many rows it changed.
 func (r sqlRepository) executeSQL(ctx context.Context, sq Sqlizer) (int64, error) {
-	query, args, err := r.toSQL(sq)
+	res, err := sqlrun.Exec(ctx, r.db, sq)
 	if err != nil {
 		return 0, err
 	}
-	start := time.Now()
-	var c int64
-	res, err := r.db.NewQuery(string(query)).Bind(args).WithContext(ctx).Execute()
-	if res != nil {
-		c, _ = res.RowsAffected()
-	}
-	r.logSQL(ctx, query, args, err, c, start)
-	if err != nil {
-		if err.Error() != "LastInsertId is not supported by this driver" {
-			return 0, err
-		}
-	}
-	return c, err
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
-// toSQL renders sq with dbx's named placeholders ({:p0}, {:p1}, ...).
-func (r sqlRepository) toSQL(sq Sqlizer) (SQL, dbx.Params, error) {
-	query, args, err := sq.ToSQL()
-	if err != nil {
-		return "", nil, err
-	}
-	params := make(dbx.Params, len(args))
-	for i, arg := range args {
-		params["p"+strconv.Itoa(i)] = arg
-	}
-	return NumberPlaceholders(query, "{:p%d}"), params, nil
+func (r sqlRepository) queryOne[T any](ctx context.Context, sq Sqlizer) (T, error) {
+	res, err := sqlrun.One[T](ctx, r.db, sq)
+	return res, notFound(err)
 }
 
-func (r sqlRepository) queryOne(ctx context.Context, sq Sqlizer, response any) error {
-	query, args, err := r.toSQL(sq)
-	if err != nil {
-		return err
-	}
-	start := time.Now()
-	err = r.db.NewQuery(string(query)).Bind(args).WithContext(ctx).One(response)
+func (r sqlRepository) queryOneMap(ctx context.Context, sq Sqlizer) (sqlrun.NullStringMap, error) {
+	res, err := sqlrun.OneMap(ctx, r.db, sq)
+	return res, notFound(err)
+}
+
+func (r sqlRepository) queryValue[T any](ctx context.Context, sq Sqlizer) (T, error) {
+	res, err := sqlrun.Value[T](ctx, r.db, sq)
+	return res, notFound(err)
+}
+
+// notFound reports a query that matched no rows as model.ErrNotFound.
+func notFound(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
-		r.logSQL(ctx, query, args, nil, 0, start)
 		return model.ErrNotFound
 	}
-	r.logSQL(ctx, query, args, err, 1, start)
 	return err
 }
 
@@ -441,68 +419,22 @@ func wrapCursor[D, T any](cursor iter.Seq2[D, error], toModel func(D) *T) iter.S
 
 // queryWithStableResults is a helper function to execute a query and return an iterator that will yield its results
 // from a cursor, guaranteeing that the results will be stable, even if the underlying data changes.
-func queryWithStableResults[T any](ctx context.Context, r sqlRepository, sq SelectBuilder, options ...model.QueryOptions) (iter.Seq2[T, error], error) {
+func (r sqlRepository) queryWithStableResults[T any](ctx context.Context, sq SelectBuilder, options ...model.QueryOptions) (iter.Seq2[T, error], error) {
 	if len(options) > 0 && options[0].Offset > 0 {
 		sq = r.optimizePagination(sq, options[0])
 	}
-	query, args, err := r.toSQL(sq)
+	rows, err := sqlrun.Query(ctx, r.db, sq)
 	if err != nil {
 		return nil, err
 	}
-	start := time.Now()
-	rows, err := r.db.NewQuery(string(query)).Bind(args).WithContext(ctx).Rows()
-	r.logSQL(ctx, query, args, err, -1, start)
-	if err != nil {
-		return nil, err
-	}
-	return func(yield func(T, error) bool) {
-		defer rows.Close()
-		for rows.Next() {
-			var row T
-			err := rows.ScanStruct(&row)
-			if !yield(row, err) || err != nil {
-				return
-			}
-		}
-		if err := rows.Err(); err != nil {
-			var empty T
-			yield(empty, err)
-		}
-	}, nil
+	return sqlrun.Iter[T](rows), nil
 }
 
-func (r sqlRepository) queryAll(ctx context.Context, sq SelectBuilder, response any, options ...model.QueryOptions) error {
+func (r sqlRepository) queryAll[S ~[]E, E any](ctx context.Context, sq SelectBuilder, options ...model.QueryOptions) (S, error) {
 	if len(options) > 0 && options[0].Offset > 0 {
 		sq = r.optimizePagination(sq, options[0])
 	}
-	query, args, err := r.toSQL(sq)
-	if err != nil {
-		return err
-	}
-	start := time.Now()
-	err = r.db.NewQuery(string(query)).Bind(args).WithContext(ctx).All(response)
-	if errors.Is(err, sql.ErrNoRows) {
-		r.logSQL(ctx, query, args, nil, -1, start)
-		return model.ErrNotFound
-	}
-	r.logSQL(ctx, query, args, err, int64(reflect.ValueOf(response).Elem().Len()), start)
-	return err
-}
-
-// queryAllSlice is a helper function to query a single column and return the result in a slice
-func (r sqlRepository) queryAllSlice(ctx context.Context, sq SelectBuilder, response any) error {
-	query, args, err := r.toSQL(sq)
-	if err != nil {
-		return err
-	}
-	start := time.Now()
-	err = r.db.NewQuery(string(query)).Bind(args).WithContext(ctx).Column(response)
-	if errors.Is(err, sql.ErrNoRows) {
-		r.logSQL(ctx, query, args, nil, -1, start)
-		return model.ErrNotFound
-	}
-	r.logSQL(ctx, query, args, err, int64(reflect.ValueOf(response).Elem().Len()), start)
-	return err
+	return sqlrun.All[S](ctx, r.db, sq)
 }
 
 // optimizePagination uses a less inefficient pagination, by not using OFFSET.
@@ -518,9 +450,8 @@ func (r sqlRepository) optimizePagination(sq SelectBuilder, options model.QueryO
 
 func (r sqlRepository) exists(ctx context.Context, cond Sqlizer) (bool, error) {
 	existsQuery := Select("count(*) as exist").From(r.tableName).Where(cond)
-	var res struct{ Exist int64 }
-	err := r.queryOne(ctx, existsQuery, &res)
-	return res.Exist > 0, err
+	n, err := r.queryValue[int64](ctx, existsQuery)
+	return n > 0, err
 }
 
 // requireRow returns model.ErrNotFound for an unknown id, so a REST update cannot insert a row with a client-picked id.
@@ -543,8 +474,8 @@ func (r sqlRepository) requireRow(ctx context.Context, id string) error {
 // another user it returns rest.ErrPermissionDenied, otherwise rest.ErrNotFound. The write itself is
 // still atomic; the extra lookup happens only on the failure path (count == 0), where no write
 // occurred, so there is no TOCTOU on the update.
-func (r sqlRepository) updateOwned(ctx context.Context, id string, m any, colsToUpdate ...string) error {
-	values, err := toSQLArgs(m)
+func (r sqlRepository) updateOwned[T any](ctx context.Context, id string, m *T, colsToUpdate ...string) error {
+	values, err := sqlrun.ColumnValues(m)
 	if err != nil {
 		return fmt.Errorf("error preparing values to write to DB: %w", err)
 	}
@@ -609,23 +540,20 @@ func (r sqlRepository) count(ctx context.Context, countQuery SelectBuilder, opti
 		OrderBy(r.tableName + ".id"). // To remove any ORDER BY clause that could slow down the query
 		From(r.tableName)
 	countQuery = r.applyFilters(countQuery, options...)
-	var res struct{ Count int64 }
-	err := r.queryOne(ctx, countQuery, &res)
-	return res.Count, err
+	return r.queryValue[int64](ctx, countQuery)
 }
 
-func (r sqlRepository) putByMatch(ctx context.Context, filter Sqlizer, id string, m any, colsToUpdate ...string) (string, error) {
+func (r sqlRepository) putByMatch[T any](ctx context.Context, filter Sqlizer, id string, m *T, colsToUpdate ...string) (string, error) {
 	if id != "" {
 		return r.put(ctx, id, m, colsToUpdate...)
 	}
 	existsQuery := r.newSelect(ctx).Columns("id").From(r.tableName).Where(filter)
 
-	var res struct{ ID string }
-	err := r.queryOne(ctx, existsQuery, &res)
+	existing, err := r.queryValue[string](ctx, existsQuery)
 	if err != nil && !errors.Is(err, model.ErrNotFound) {
 		return "", err
 	}
-	return r.put(ctx, res.ID, m, colsToUpdate...)
+	return r.put(ctx, existing, m, colsToUpdate...)
 }
 
 // selectUpdateColumns keeps only the requested colsToUpdate (or all columns when none are
@@ -655,8 +583,8 @@ func filterUpdateValues(values map[SQL]any, id string, colsToUpdate ...string) m
 	return updateValues
 }
 
-func (r sqlRepository) put(ctx context.Context, id string, m any, colsToUpdate ...string) (newId string, err error) {
-	values, err := toSQLArgs(m)
+func (r sqlRepository) put[T any](ctx context.Context, id string, m *T, colsToUpdate ...string) (newId string, err error) {
+	values, err := sqlrun.ColumnValues(m)
 	if err != nil {
 		return "", fmt.Errorf("error preparing values to write to DB: %w", err)
 	}
@@ -696,23 +624,4 @@ func (r sqlRepository) deleteByID(ctx context.Context, id string) error {
 		return model.ErrNotFound
 	}
 	return nil
-}
-
-func (r sqlRepository) logSQL(ctx context.Context, sql SQL, args dbx.Params, err error, rowsAffected int64, start time.Time) {
-	elapsed := time.Since(start)
-	fields := []any{ctx, "SQL: `" + string(sql) + "`", "args", args, "rowsAffected", rowsAffected, "elapsedTime", elapsed}
-	if err == nil || errors.Is(err, context.Canceled) {
-		log.Trace(append(fields, err)...)
-		return
-	}
-	// The result codes separate errors that share a message, notably SQLITE_BUSY from
-	// SQLITE_BUSY_SNAPSHOT, which no busy_timeout can retry.
-	if code, extended, ok := db.ErrorCodes(err); ok {
-		fields = append(fields, "sqliteCode", code, "sqliteExtended", extended)
-	}
-	if db.IsBusy(err) && hasBusyRetry(ctx) {
-		log.Warn(append(fields, err)...)
-		return
-	}
-	log.Error(append(fields, err)...)
 }

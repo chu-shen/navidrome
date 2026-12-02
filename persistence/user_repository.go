@@ -14,6 +14,7 @@ import (
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
 	. "github.com/navidrome/navidrome/db/sqlb"
+	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/criteria"
@@ -21,7 +22,6 @@ import (
 	"github.com/navidrome/navidrome/model/request"
 	"github.com/navidrome/navidrome/utils"
 	"github.com/navidrome/navidrome/utils/slice"
-	"github.com/pocketbase/dbx"
 )
 
 type userRepository struct {
@@ -29,8 +29,8 @@ type userRepository struct {
 }
 
 type dbUser struct {
-	*model.User   `structs:",flatten"`
-	LibrariesJSON string `structs:"-" json:"-"`
+	*model.User
+	LibrariesJSON string `db:",readonly" json:"-"`
 }
 
 func (u *dbUser) PostScan() error {
@@ -53,11 +53,11 @@ var (
 	encKey []byte
 )
 
-func NewUserRepository(db dbx.Builder) model.UserRepository {
+func NewUserRepository(db sqlrun.Runner) model.UserRepository {
 	r := &userRepository{}
 	r.db = db
 	r.tableName = "user"
-	r.registerModel(&model.User{}, map[string]filterFunc{
+	r.registerModel[model.User](map[string]filterFunc{
 		"id":       idFilter(r.tableName),
 		"password": invalidFilter,
 		"name":     startsWithFilter(r.tableName + ".name"),
@@ -95,8 +95,7 @@ func (r *userRepository) CountAll(ctx context.Context, qo ...model.QueryOptions)
 
 func (r *userRepository) Get(ctx context.Context, id string) (*model.User, error) {
 	sel := r.selectUserWithLibraries(ctx).Where(Eq{"user.id": id})
-	var res dbUser
-	err := r.queryOne(ctx, sel, &res)
+	res, err := r.queryOne[dbUser](ctx, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -105,8 +104,7 @@ func (r *userRepository) Get(ctx context.Context, id string) (*model.User, error
 
 func (r *userRepository) GetAll(ctx context.Context, options ...model.QueryOptions) (model.Users, error) {
 	sel := r.selectUserWithLibraries(ctx, options...)
-	var res dbUsers
-	err := r.queryAll(ctx, sel, &res)
+	res, err := r.queryAll[dbUsers](ctx, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -122,11 +120,10 @@ func (r *userRepository) Put(ctx context.Context, u *model.User) error {
 		_ = r.encryptPassword(ctx, u)
 		ctx = log.WithSecrets(ctx, u.NewPassword)
 	}
-	values, err := toSQLArgs(*u)
+	values, err := sqlrun.ColumnValues(u)
 	if err != nil {
 		return fmt.Errorf("error converting user to SQL args: %w", err)
 	}
-	delete(values, "current_password")
 
 	// The epoch bump rides the password UPDATE: as two statements they can interleave with a
 	// concurrent change and leave a session valid that the other change should have revoked.
@@ -134,16 +131,15 @@ func (r *userRepository) Put(ctx context.Context, u *model.User) error {
 	var isNewUser bool
 	var epoch int
 	if u.NewPassword != "" {
-		var res struct{ TokenEpoch int }
-		err = r.queryOne(ctx, update.Set("token_epoch", Expr("token_epoch + 1")).
-			Suffix("RETURNING token_epoch"), &res)
+		newEpoch, err := r.queryValue[int](ctx, update.Set("token_epoch", Expr("token_epoch + 1")).
+			Suffix("RETURNING token_epoch"))
 		switch {
 		case errors.Is(err, model.ErrNotFound):
 			isNewUser = true
 		case err != nil:
 			return err
 		default:
-			epoch = res.TokenEpoch
+			epoch = newEpoch
 		}
 	} else {
 		count, err := r.executeSQL(ctx, update)
@@ -192,8 +188,7 @@ func (r *userRepository) Put(ctx context.Context, u *model.User) error {
 
 func (r *userRepository) FindFirstAdmin(ctx context.Context) (*model.User, error) {
 	sel := r.selectUserWithLibraries(ctx, model.QueryOptions{Sort: "updated_at", Max: 1}).Where(Eq{"user.is_admin": true})
-	var usr dbUser
-	err := r.queryOne(ctx, sel, &usr)
+	usr, err := r.queryOne[dbUser](ctx, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -202,8 +197,7 @@ func (r *userRepository) FindFirstAdmin(ctx context.Context) (*model.User, error
 
 func (r *userRepository) FindByUsername(ctx context.Context, username string) (*model.User, error) {
 	sel := r.selectUserWithLibraries(ctx).Where(Expr("user.user_name = ? COLLATE NOCASE", username))
-	var usr dbUser
-	err := r.queryOne(ctx, sel, &usr)
+	usr, err := r.queryOne[dbUser](ctx, sel)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +379,7 @@ func (r *userRepository) Delete(ctx context.Context, ids ...string) error {
 		if err := r.deleteByID(ctx, id); err != nil {
 			return err
 		}
-		if err := cleanupPluginUserReferences(r.db, id); err != nil {
+		if err := cleanupPluginUserReferences(ctx, r.db, id); err != nil {
 			log.Error(ctx, "Failed to cleanup plugin user references", "userID", id, err)
 		}
 	}
@@ -423,8 +417,7 @@ func (r *userRepository) initPasswordEncryptionKey(ctx context.Context) error {
 	// if not, try to re-encrypt all current passwords with new encryption key,
 	// assuming they were encrypted with the DefaultEncryptionKey
 	sql := r.newSelect(ctx).Columns("id", "user_name", "password")
-	users := model.Users{}
-	err = r.queryAll(ctx, sql, &users)
+	users, err := r.queryAll[model.Users](ctx, sql)
 	if err != nil {
 		log.Error("Could not encrypt all passwords", err)
 		return err
@@ -499,9 +492,7 @@ func (r *userRepository) GetUserLibraries(ctx context.Context, userID string) (m
 		}).
 		OrderBy("library.name")
 
-	var res model.Libraries
-	err := r.queryAll(ctx, sel, &res)
-	return res, err
+	return r.queryAll[model.Libraries](ctx, sel)
 }
 
 func (r *userRepository) SetUserLibraries(ctx context.Context, userID string, libraryIDs []int) error {

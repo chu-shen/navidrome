@@ -7,8 +7,8 @@ import (
 	"time"
 
 	. "github.com/navidrome/navidrome/db/sqlb"
+	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/model"
-	"github.com/pocketbase/dbx"
 )
 
 const (
@@ -21,7 +21,7 @@ type artworkRepository struct {
 	items sqlRepository
 }
 
-func NewArtworkRepository(db dbx.Builder) model.ArtworkRepository {
+func NewArtworkRepository(db sqlrun.Runner) model.ArtworkRepository {
 	r := &artworkRepository{}
 	r.db = db
 	r.tableName = "artwork"
@@ -32,8 +32,8 @@ func NewArtworkRepository(db dbx.Builder) model.ArtworkRepository {
 
 func (r *artworkRepository) GetImage(ctx context.Context, hash string) (*model.Artwork, error) {
 	sel := Select("*").From(r.tableName).Where(Eq{"hash": hash})
-	var res model.Artwork
-	if err := r.queryOne(ctx, sel, &res); err != nil {
+	res, err := r.queryOne[model.Artwork](ctx, sel)
+	if err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -42,7 +42,7 @@ func (r *artworkRepository) GetImage(ctx context.Context, hash string) (*model.A
 func (r *artworkRepository) PutImage(ctx context.Context, a *model.Artwork) error {
 	// created_at is the last-acquisition-write time the prune grace window keys on.
 	a.CreatedAt = time.Now()
-	values, err := toSQLArgs(*a)
+	values, err := sqlrun.ColumnValues(a)
 	if err != nil {
 		return err
 	}
@@ -57,11 +57,11 @@ func (r *artworkRepository) PutImage(ctx context.Context, a *model.Artwork) erro
 
 func (r *artworkRepository) GetMimeByHash(ctx context.Context) (map[string]string, error) {
 	sel := Select("hash", "mime").From(r.tableName)
-	var rows []struct {
+	rows, err := r.queryAll[[]struct {
 		Hash string
 		Mime string
-	}
-	if err := r.queryAll(ctx, sel, &rows); err != nil {
+	}](ctx, sel)
+	if err != nil {
 		return nil, err
 	}
 	res := make(map[string]string, len(rows))
@@ -112,8 +112,8 @@ func (r *artworkRepository) PurgeDanglingItems(ctx context.Context) (int64, erro
 func (r *artworkRepository) GetItemArtwork(ctx context.Context, kind model.Kind, id, imageType string) (*model.ItemArtwork, error) {
 	sel := Select("*").From(itemArtworkTable).
 		Where(Eq{"item_kind": kind.Prefix(), "item_id": id, "image_type": imageType})
-	var res model.ItemArtwork
-	if err := r.items.queryOne(ctx, sel, &res); err != nil {
+	res, err := r.items.queryOne[model.ItemArtwork](ctx, sel)
+	if err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -126,7 +126,7 @@ func (r *artworkRepository) PutItemArtwork(ctx context.Context, ia *model.ItemAr
 	if ia.AttemptedAt.IsZero() {
 		ia.AttemptedAt = ia.UpdatedAt
 	}
-	values, err := toSQLArgs(*ia)
+	values, err := sqlrun.ColumnValues(ia)
 	if err != nil {
 		return err
 	}
@@ -170,8 +170,8 @@ func (r *artworkRepository) GetInfoForItems(ctx context.Context, kind model.Kind
 				Eq{"ia.image_type": model.ImageTypePrimary},
 				Eq{"ia.item_id": chunk},
 			})
-		var rows []model.ItemArtworkInfo
-		if err := r.items.queryAll(ctx, sel, &rows); err != nil {
+		rows, err := r.items.queryAll[[]model.ItemArtworkInfo](ctx, sel)
+		if err != nil {
 			return nil, err
 		}
 		for _, row := range rows {

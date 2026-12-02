@@ -11,6 +11,7 @@ import (
 	"github.com/deluan/rest"
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/db/sqlb"
+	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/criteria"
@@ -18,7 +19,6 @@ import (
 	"github.com/navidrome/navidrome/utils/slice"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/pocketbase/dbx"
 )
 
 var _ = Describe("PlaylistRepository", func() {
@@ -27,7 +27,7 @@ var _ = Describe("PlaylistRepository", func() {
 
 	BeforeEach(func() {
 		ctx = request.WithUser(log.NewContext(GinkgoT().Context()), model.User{ID: "userid", UserName: "userid", IsAdmin: true})
-		repo = NewPlaylistRepository(GetDBXBuilder())
+		repo = NewPlaylistRepository(testDB())
 	})
 
 	DescribeTable("estimates original playlist downloads as WAV for CUE entries", func(bits, channels, rate int, end int64, duration float32, want int64) {
@@ -87,7 +87,7 @@ var _ = Describe("PlaylistRepository", func() {
 			conf.Update(func(c *conf.Options) { c.EnableNaturalSorting = true })
 			ctx := log.NewContext(GinkgoT().Context())
 			ctx = request.WithUser(ctx, model.User{ID: "userid", UserName: "userid", IsAdmin: true})
-			repo = NewPlaylistRepository(GetDBXBuilder())
+			repo = NewPlaylistRepository(testDB())
 
 			ids = nil
 			for _, n := range []string{"mix 1", "mix 10", "mix 2"} {
@@ -197,9 +197,7 @@ var _ = Describe("PlaylistRepository", func() {
 
 		countAnnotations := func() int {
 			var count int
-			Expect(GetDBXBuilder().NewQuery(
-				"SELECT count(*) FROM annotation WHERE item_type = 'playlist' AND item_id = {:id}").
-				Bind(dbx.Params{"id": plsID}).Row(&count)).To(Succeed())
+			Expect(testDB().QueryRowContext(ctx, "SELECT count(*) FROM annotation WHERE item_type = 'playlist' AND item_id = ?", plsID).Scan(&count)).To(Succeed())
 			return count
 		}
 
@@ -227,7 +225,7 @@ var _ = Describe("PlaylistRepository", func() {
 
 			otherCtx := request.WithUser(log.NewContext(GinkgoT().Context()),
 				model.User{ID: "otheruser", UserName: "otheruser", IsAdmin: true})
-			otherRepo := NewPlaylistRepository(GetDBXBuilder())
+			otherRepo := NewPlaylistRepository(testDB())
 
 			p, err := otherRepo.Get(otherCtx, plsID)
 			Expect(err).ToNot(HaveOccurred())
@@ -287,9 +285,7 @@ var _ = Describe("PlaylistRepository", func() {
 		It("does not leak an annotation row of another item_type sharing the playlist id", func() {
 			// Older builds (and the star fallthrough) can leave a media_file-typed row
 			// under a playlist id; the item_type-scoped join must not surface or dupe it.
-			_, err := GetDBXBuilder().NewQuery(
-				"INSERT INTO annotation (user_id, item_id, item_type, starred) VALUES ({:uid}, {:id}, 'media_file', 1)").
-				Bind(dbx.Params{"uid": "userid", "id": plsID}).Execute()
+			_, err := sqlrun.Exec(ctx, testDB(), sqlb.Expr("INSERT INTO annotation (user_id, item_id, item_type, starred) VALUES (?, ?, 'media_file', 1)", "userid", plsID))
 			Expect(err).ToNot(HaveOccurred())
 
 			p, err := repo.Get(ctx, plsID)
@@ -327,8 +323,7 @@ var _ = Describe("PlaylistRepository", func() {
 			DeferCleanup(func() { Expect(repo.Delete(ctx, pls.ID)).To(Succeed()) })
 
 			// Simulate a previous evaluation having stored the counters
-			_, err := GetDBXBuilder().NewQuery("update playlist set song_count = 42, duration = 123, size = 456 where id = {:id}").
-				Bind(dbx.Params{"id": pls.ID}).Execute()
+			_, err := sqlrun.Exec(ctx, testDB(), sqlb.Expr("update playlist set song_count = 42, duration = 123, size = 456 where id = ?", pls.ID))
 			Expect(err).ToNot(HaveOccurred())
 
 			pls.SongCount = 0
@@ -378,7 +373,7 @@ var _ = Describe("PlaylistRepository", func() {
 		Expect(newPls.ID).ToNot(BeEmpty())
 		DeferCleanup(func() { _ = repo.Delete(ctx, newPls.ID) })
 
-		queued, err := NewArtworkQueueRepository(GetDBXBuilder()).DequeueBatch(ctx, 1000)
+		queued, err := NewArtworkQueueRepository(testDB()).DequeueBatch(ctx, 1000)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(queued).To(ContainElement(SatisfyAll(HaveField("ItemKind", "pl"), HaveField("ItemID", newPls.ID))))
 		Expect(queued).ToNot(ContainElement(HaveField("ItemID", "")), "must not enqueue an empty playlist id")
@@ -391,7 +386,7 @@ var _ = Describe("PlaylistRepository", func() {
 		Expect(repo.Put(ctx, &newPls)).To(Succeed())
 		DeferCleanup(func() { _ = repo.Delete(ctx, newPls.ID) })
 		// Clear the row creation just enqueued, so anything present afterwards came from the update.
-		queueRepo := NewArtworkQueueRepository(GetDBXBuilder())
+		queueRepo := NewArtworkQueueRepository(testDB())
 		queued, err := queueRepo.DequeueBatch(ctx, 1000)
 		Expect(err).ToNot(HaveOccurred())
 		for _, q := range queued {
@@ -416,7 +411,7 @@ var _ = Describe("PlaylistRepository", func() {
 		Expect(repo.Put(ctx, &newPls)).To(Succeed())
 		DeferCleanup(func() { _ = repo.Delete(ctx, newPls.ID) })
 
-		queued, err := NewArtworkQueueRepository(GetDBXBuilder()).DequeueBatch(ctx, 1000)
+		queued, err := NewArtworkQueueRepository(testDB()).DequeueBatch(ctx, 1000)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(queued).To(ContainElement(SatisfyAll(
 			HaveField("ItemKind", "pl"),
@@ -527,9 +522,8 @@ var _ = Describe("PlaylistRepository", func() {
 			Expect(repo.Put(ctx, &pls)).To(Succeed())
 			DeferCleanup(func() { Expect(repo.Delete(ctx, pls.ID)).To(Succeed()) })
 			// Rows as an older version stored them, with an unknown id between real tracks
-			_, err := GetDBXBuilder().NewQuery(`INSERT INTO playlist_tracks (playlist_id, media_file_id, id)
-				VALUES ({:id}, '1001', 1), ({:id}, 'no-such-track', 2), ({:id}, '1002', 3)`).
-				Bind(dbx.Params{"id": pls.ID}).Execute()
+			_, err := sqlrun.Exec(ctx, testDB(), sqlb.Expr(`INSERT INTO playlist_tracks (playlist_id, media_file_id, id)
+				VALUES (?, '1001', 1), (?, 'no-such-track', 2), (?, '1002', 3)`, pls.ID, pls.ID, pls.ID))
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(repo.(*playlistRepository).removeOrphans(ctx)).To(Succeed())
@@ -548,18 +542,18 @@ var _ = Describe("PlaylistRepository", func() {
 			// "userid" is the fixture user; playlist.owner_id has a FK to user(id).
 			owner := model.User{ID: "userid", UserName: "userid"}
 			octx := request.WithUser(GinkgoT().Context(), owner)
-			ownerRepo := NewPlaylistRepository(GetDBXBuilder())
+			ownerRepo := NewPlaylistRepository(testDB())
 			pls := model.Playlist{Name: "Private One", OwnerID: owner.ID, Public: false}
 			Expect(ownerRepo.Put(octx, &pls)).To(Succeed())
 			DeferCleanup(func() { _ = ownerRepo.Delete(octx, pls.ID) })
 
 			Expect(ownerRepo.Exists(octx, pls.ID)).To(BeTrue(), "the owner sees it")
 
-			anon := NewPlaylistRepository(GetDBXBuilder())
+			anon := NewPlaylistRepository(testDB())
 			Expect(anon.Exists(GinkgoT().Context(), pls.ID)).To(BeFalse(), "no user: userFilter hides it")
 
 			admin := request.WithUser(GinkgoT().Context(), model.User{ID: "userid", IsAdmin: true})
-			Expect(NewPlaylistRepository(GetDBXBuilder()).Exists(admin, pls.ID)).To(BeTrue(),
+			Expect(NewPlaylistRepository(testDB()).Exists(admin, pls.ID)).To(BeTrue(),
 				"elevating is what the public image route relies on")
 		})
 	})
