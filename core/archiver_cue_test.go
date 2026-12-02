@@ -51,7 +51,8 @@ var _ = Describe("CUE archive downloads", func() {
 			Tracks: []model.PlaylistTrack{{MediaFile: cueTrack}, {MediaFile: ordinaryTrack}}}, nil)
 		ds := &mockDataStore{DataStore: &tests.MockDataStore{}}
 		ds.On("Playlist", mock.Anything).Return(repo)
-		arch := core.NewArchiver(stream.NewMediaStreamer(ds, nil, nil), ds, nil)
+		arch := core.NewArchiver(stream.NewMediaStreamer(ds, nil, nil), &fakeDecider{}, ds, &mockShare{},
+			&mockCoverArt{images: map[string][]byte{}})
 		GinkgoT().Setenv("TMPDIR", filepath.Join(GinkgoT().TempDir(), "does-not-exist"))
 		var out bytes.Buffer
 		Expect(arch.ZipPlaylist(ctx, "playlist", "raw", 0, &out)).To(Succeed())
@@ -114,7 +115,8 @@ var _ = Describe("CUE archive downloads", func() {
 			ds.On("MediaFile", mock.Anything).Return(repo)
 			cache := stream.NewTranscodingCache()
 			Eventually(func() bool { return cache.Available(ctx) }, 10*time.Second).Should(BeTrue())
-			arch := core.NewArchiver(stream.NewMediaStreamer(ds, ffmpeg.New(), cache), ds, nil)
+			arch := core.NewArchiver(stream.NewMediaStreamer(ds, ffmpeg.New(), cache), &fakeDecider{}, ds, &mockShare{},
+				&mockCoverArt{images: map[string][]byte{}})
 			var out bytes.Buffer
 			Expect(arch.ZipAlbum(ctx, "album", format, 0, &out)).To(Succeed())
 			zr, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))

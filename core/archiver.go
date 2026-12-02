@@ -82,8 +82,18 @@ func (a *archiver) zipAlbums(ctx context.Context, id string, format string, bitr
 		folder := folders[album[0].AlbumID]
 		log.Debug(ctx, "Zipping album", "name", album[0].Album, "artist", album[0].AlbumArtist, "folder", folder,
 			"format", format, "bitrate", bitrate, "isMultiDisc", isMultiDisc, "numTracks", len(album))
+		usedSources := map[string]bool{}
 		for _, mf := range album {
 			req := a.resolveRequest(ctx, &mf, format, bitrate)
+			if req.Format == "raw" {
+				// The original format exports each CUE image once, unsplit.
+				source := mf.AbsolutePath()
+				if usedSources[source] {
+					continue
+				}
+				usedSources[source] = true
+				mf.CueTrack = 0
+			}
 			file := a.albumFilename(mf, req.Format, isMultiDisc, folder)
 			if addErr := a.addFileToZip(ctx, z, mf, req, file); errors.Is(addErr, stream.ErrTooManyTranscodes) {
 				// Stop iterating: continuing would just rack up more
@@ -172,7 +182,10 @@ func albumFolders(albums [][]model.MediaFile) map[string]string {
 
 func (a *archiver) albumFilename(mf model.MediaFile, format string, isMultiDisc bool, folder string) string {
 	_, file := filepath.Split(mf.Path)
-	if format != "raw" {
+	if mf.CueTrack > 0 {
+		file = fmt.Sprintf("%02d - %s.%s", mf.CueTrack, str.SanitizeFilename(mf.Title), stream.OutputFormat(&mf, format))
+	}
+	if mf.CueTrack == 0 && format != "raw" {
 		file = strings.TrimSuffix(file, mf.Suffix) + format
 	}
 	if isMultiDisc {
@@ -251,10 +264,7 @@ func (a *archiver) zipMediaFiles(ctx context.Context, id, name string, format st
 }
 
 func (a *archiver) playlistFilename(mf model.MediaFile, format string, idx int) string {
-	ext := mf.Suffix
-	if format != "" && format != "raw" {
-		ext = format
-	}
+	ext := stream.OutputFormat(&mf, format)
 	return fmt.Sprintf("%02d - %s - %s.%s", idx+1, str.SanitizeFilename(mf.Artist), str.SanitizeFilename(mf.Title), ext)
 }
 
@@ -273,7 +283,7 @@ func (a *archiver) addFileToZip(ctx context.Context, z *zip.Writer, mf model.Med
 	// archive.
 	var r io.ReadCloser
 	var err error
-	if req.Format != "raw" {
+	if mf.CueTrack > 0 || req.Format != "raw" {
 		r, err = a.ms.NewStream(ctx, &mf, req)
 	} else {
 		r, err = os.Open(path)

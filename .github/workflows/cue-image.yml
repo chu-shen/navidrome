@@ -11,6 +11,23 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    name: Test Go code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Download dependencies
+        run: go mod download
+
+      # Independent from build: a red test still leaves a usable image to deploy.
+      - name: Test Go code
+        run: go test -shuffle=on -tags netgo,sqlite_fts5 -race $(go list ./... | grep -v '/plugins$')
+
   build:
     name: Build and push cue-merge image
     runs-on: ubuntu-latest

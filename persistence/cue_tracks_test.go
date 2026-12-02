@@ -21,11 +21,11 @@ func (f cueFileInfo) BirthTime() time.Time { return f.ModTime() }
 
 var _ = Describe("CUE track persistence", func() {
 	It("keeps tracks sharing a source separate and preserves their IDs on rescan", func() {
-		repo := NewMediaFileRepository(context.Background(), GetDBXBuilder())
+		ctx := GinkgoT().Context()
+		repo := NewMediaFileRepository(testDB())
 		const source = "cue-regression/album.wav"
 		DeferCleanup(func() {
-			_, err := GetDBXBuilder().NewQuery("DELETE FROM media_file WHERE path = {:path}").
-				Bind(map[string]interface{}{"path": source}).Execute()
+			_, err := sqlb.Expr("DELETE FROM media_file WHERE path = ?", source).Exec(ctx, testDB())
 			Expect(err).NotTo(HaveOccurred())
 		})
 		files := fstest.MapFS{source: &fstest.MapFile{Data: []byte("audio"), ModTime: time.Now()}}
@@ -44,23 +44,24 @@ var _ = Describe("CUE track persistence", func() {
     INDEX 01 01:00:00
 `))
 		Expect(err).NotTo(HaveOccurred())
-		ordinary := md.ToMediaFile(1, "")
-		Expect(repo.Put(&ordinary)).To(Succeed())
+		lib := model.Library{ID: 1}
+		ordinary := md.ToMediaFile(ctx, lib, "")
+		Expect(repo.Put(ctx, &ordinary)).To(Succeed())
 		ids := []string{ordinary.ID}
 		for scan := range 2 {
-			tracks, err := md.CUETracks(context.Background(), sheet, model.Library{ID: 1}, "", 120*44100)
+			tracks, err := md.CUETracks(context.Background(), sheet, lib, "", 120*44100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(tracks).To(HaveLen(2))
 			for i := range tracks {
 				Expect(tracks[i].ID).To(BeEmpty())
-				Expect(repo.Put(&tracks[i])).To(Succeed())
+				Expect(repo.Put(ctx, &tracks[i])).To(Succeed())
 				if scan == 0 {
 					Expect(ids).NotTo(ContainElement(tracks[i].ID))
 					ids = append(ids, tracks[i].ID)
 				} else {
 					Expect(tracks[i].ID).To(Equal(ids[i+1]))
 				}
-				stored, err := repo.Get(tracks[i].ID)
+				stored, err := repo.Get(ctx, tracks[i].ID)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(stored.Title).To(Equal(tracks[i].Title))
 				Expect(stored.CueTrack).To(Equal(i + 1))
@@ -69,7 +70,7 @@ var _ = Describe("CUE track persistence", func() {
 			}
 			sheet.File[0].Tracks[0].Title = "Updated first"
 		}
-		stored, err := repo.GetAll(model.QueryOptions{Filters: sqlb.Eq{"media_file.path": source}})
+		stored, err := repo.GetAll(ctx, model.QueryOptions{Filters: sqlb.Eq{"media_file.path": source}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stored).To(HaveLen(3))
 	})

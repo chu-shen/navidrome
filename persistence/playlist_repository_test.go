@@ -31,24 +31,24 @@ var _ = Describe("PlaylistRepository", func() {
 	})
 
 	DescribeTable("estimates original playlist downloads as WAV for CUE entries", func(bits, channels, rate int, end int64, duration float32, want int64) {
-		tx, err := GetDBXBuilder().Begin()
+		tx, err := testDB().BeginTx(ctx, nil)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(tx.Rollback()).To(Succeed()) })
-		repo := NewPlaylistRepository(repo.(*playlistRepository).ctx, tx)
-		_, err = tx.NewQuery(`UPDATE media_file SET cue_track=1, cue_start_sample=100,
-			cue_end_sample={:end}, sample_rate={:rate}, channels={:channels}, bit_depth={:bits}, duration={:duration}, size=900000000
-			WHERE id={:id}`).Bind(dbx.Params{"id": songDayInALife.ID, "end": end, "rate": rate, "channels": channels, "bits": bits, "duration": duration}).Execute()
+		repo := NewPlaylistRepository(tx)
+		_, err = sqlb.Expr(`UPDATE media_file SET cue_track=1, cue_start_sample=100,
+			cue_end_sample=?, sample_rate=?, channels=?, bit_depth=?, duration=?, size=900000000
+			WHERE id=?`, end, rate, channels, bits, float64(duration), songDayInALife.ID).Exec(ctx, tx)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = tx.NewQuery("UPDATE media_file SET size=16777217 WHERE id={:id}").Bind(dbx.Params{"id": songRadioactivity.ID}).Execute()
+		_, err = sqlb.Expr("UPDATE media_file SET size=16777217 WHERE id=?", songRadioactivity.ID).Exec(ctx, tx)
 		Expect(err).NotTo(HaveOccurred())
 		pls := model.Playlist{Name: "WAV estimates", OwnerID: "userid"}
-		Expect(repo.Put(&pls)).To(Succeed())
-		Expect(repo.(*playlistRepository).updatePlaylist(pls.ID, []string{songDayInALife.ID, songRadioactivity.ID, songDayInALife.ID})).To(Succeed())
-		saved, err := repo.Get(pls.ID)
+		Expect(repo.Put(ctx, &pls)).To(Succeed())
+		Expect(repo.(*playlistRepository).updatePlaylist(ctx, pls.ID, []string{songDayInALife.ID, songRadioactivity.ID, songDayInALife.ID})).To(Succeed())
+		saved, err := repo.Get(ctx, pls.ID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(saved.Size).To(Equal(2*want + 16777217))
 		Expect(saved.SongCount).To(Equal(3))
-		loaded, err := repo.GetWithTracks(pls.ID, false, false)
+		loaded, err := repo.GetWithTracks(ctx, pls.ID, false, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Size).To(Equal(saved.Size))
 		Expect(loaded.Duration).To(Equal(saved.Duration))
@@ -59,15 +59,15 @@ var _ = Describe("PlaylistRepository", func() {
 		Expect(loaded.SongCount).To(Equal(2))
 
 		// Upgrade existing playlists with exactly the same estimate, preserving their timestamps.
-		_, err = tx.NewQuery("UPDATE playlist SET size=1 WHERE id={:id}").Bind(dbx.Params{"id": pls.ID}).Execute()
+		_, err = sqlb.Expr("UPDATE playlist SET size=1 WHERE id=?", pls.ID).Exec(ctx, tx)
 		Expect(err).NotTo(HaveOccurred())
 		_, file, _, ok := runtime.Caller(0)
 		Expect(ok).To(BeTrue())
 		migration, err := os.ReadFile(filepath.Join(filepath.Dir(file), "../db/migrations/20261129120100_cue_playlist_sizes.sql"))
 		Expect(err).NotTo(HaveOccurred())
-		_, err = tx.NewQuery(strings.Split(string(migration), "-- +goose Down")[0]).Execute()
+		_, err = sqlb.Expr(strings.Split(string(migration), "-- +goose Down")[0]).Exec(ctx, tx)
 		Expect(err).NotTo(HaveOccurred())
-		upgraded, err := repo.Get(pls.ID)
+		upgraded, err := repo.Get(ctx, pls.ID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(upgraded.Size).To(Equal(saved.Size))
 		Expect(upgraded.UpdatedAt).To(Equal(saved.UpdatedAt))
