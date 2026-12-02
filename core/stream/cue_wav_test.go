@@ -117,10 +117,16 @@ type cueConversionRepo struct{ model.TranscodingRepository }
 func (cueConversionRepo) FindByFormat(string) (*model.Transcoding, error) {
 	return nil, model.ErrNotFound
 }
+
+// cueConversionDS serves only the transcoding lookup the CUE conversion path performs.
+type cueConversionDS struct{ model.DataStore }
+
+func (cueConversionDS) Transcoding() model.TranscodingRepository { return cueConversionRepo{} }
+
 func TestCUEExplicitConversionStreamsWithoutCache(t *testing.T) {
 	tests.Init(t, false)
 	mf, pcm := cueWAVFixture(t)
-	ds := &tests.MockDataStore{MockedTranscoding: cueConversionRepo{}}
+	ds := cueConversionDS{}
 	ms := NewMediaStreamer(ds, ffmpeg.New(), nil)
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "does-not-exist"))
 	s, err := ms.NewStream(t.Context(), &mf, Request{Format: "flac", Offset: 1, BitDepth: 24})

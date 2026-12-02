@@ -100,7 +100,7 @@ var _ = Describe("Scanner", func() {
 	}
 
 	It("refreshes sidecar CUE tracks when a sheet is edited, shortened, and removed", func() {
-		conf.Server.Scanner.CUESheetSupport = true
+		conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = true })
 		album := template(_t{"albumartist": "Cue Artist", "album": "Cue Album", "samplerate": 44100, "duration": 120})
 		fs := createCUEFS(fstest.MapFS{"one/album.wav": album()})
 		sheet := "FILE \"album.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"First\"\n    INDEX 01 00:00:00\n"
@@ -109,7 +109,7 @@ var _ = Describe("Scanner", func() {
 			fs.Add("one/album.cue", &fstest.MapFile{Data: []byte(text), ModTime: when}, when)
 		}
 		active := func() model.MediaFiles {
-			tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: sqlb.Eq{"missing": false}, Sort: "track_number"})
+			tracks, err := ds.MediaFile().GetAll(ctx, model.QueryOptions{Filters: sqlb.Eq{"missing": false}, Sort: "track_number"})
 			Expect(err).NotTo(HaveOccurred())
 			return tracks
 		}
@@ -137,7 +137,7 @@ var _ = Describe("Scanner", func() {
 	})
 
 	DescribeTable("preserves album annotations when CUE expansion is removed", func(disable bool) {
-		conf.Server.Scanner.CUESheetSupport = false
+		conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = false })
 		album := template(_t{"albumartist": "Cue Artist", "album": "Image Album", "samplerate": 44100, "duration": 120})
 		fs := createCUEFS(fstest.MapFS{
 			"one/album.wav": album(),
@@ -145,40 +145,40 @@ var _ = Describe("Scanner", func() {
 		})
 		// Retain a historical ordinary row as well as the later virtual rows.
 		Expect(runScanner(ctx, false)).To(Succeed())
-		conf.Server.Scanner.CUESheetSupport = true
+		conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = true })
 		Expect(runScanner(ctx, false)).To(Succeed())
-		tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
+		tracks, err := ds.MediaFile().GetAll(ctx, model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tracks).To(HaveLen(2))
 		oldID := tracks[0].AlbumID
-		Expect(ds.Album(ctx).SetRating(4, oldID)).To(Succeed())
-		Expect(ds.Album(ctx).SetStar(true, oldID)).To(Succeed())
+		Expect(ds.Album().SetRating(ctx, 4, oldID)).To(Succeed())
+		Expect(ds.Album().SetStar(ctx, true, oldID)).To(Succeed())
 		if disable {
-			conf.Server.Scanner.CUESheetSupport = false
+			conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = false })
 		} else {
 			fs.Remove("one/album.cue", time.Now().Add(time.Minute))
 		}
 		Expect(runScanner(ctx, false)).To(Succeed())
-		tracks, err = ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
+		tracks, err = ds.MediaFile().GetAll(ctx, model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tracks).To(HaveLen(1))
 		Expect(tracks[0].CueTrack).To(BeZero())
 		Expect(tracks[0].AlbumID).NotTo(Equal(oldID))
-		restored, err := ds.Album(ctx).Get(tracks[0].AlbumID)
+		restored, err := ds.Album().Get(ctx, tracks[0].AlbumID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(restored.Rating).To(Equal(4))
 		Expect(restored.Starred).To(BeTrue())
 	}, Entry("removed sidecar", false), Entry("disabled CUE support", true))
 
 	DescribeTable("keeps unsupported CUE sources as ordinary files", func(name string, encoding int) {
-		conf.Server.Scanner.CUESheetSupport = true
+		conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = true })
 		album := template(_t{"samplerate": 44100, "duration": 120, "wav_format": encoding})
 		createCUEFS(fstest.MapFS{
 			"one/" + name:   album(),
 			"one/album.cue": &fstest.MapFile{Data: []byte("FILE \"" + name + "\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n")},
 		})
 		Expect(runScanner(ctx, false)).To(Succeed())
-		tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
+		tracks, err := ds.MediaFile().GetAll(ctx, model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tracks).To(HaveLen(1))
 		Expect(tracks[0].CueTrack).To(BeZero())
@@ -205,20 +205,20 @@ var _ = Describe("Scanner", func() {
 
 		activeTracks := func() model.MediaFiles {
 			GinkgoHelper()
-			tracks, err := ds.MediaFile(ctx).GetAll(model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
+			tracks, err := ds.MediaFile().GetAll(ctx, model.QueryOptions{Filters: sqlb.Eq{"missing": false}})
 			Expect(err).NotTo(HaveOccurred())
 			return tracks
 		}
 
 		It("refreshes unchanged embedded sheets when enabled and restores ordinary files when disabled", func() {
 			Expect(activeTracks()).To(HaveLen(2))
-			conf.Server.Scanner.CUESheetSupport = true
+			conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = true })
 			Expect(runScanner(ctx, false)).To(Succeed())
 			Expect(activeTracks()).To(HaveLen(4))
-			Expect(ds.Property(ctx).Get(consts.LastScanTypeKey)).To(Equal("full"))
+			Expect(ds.Property().Get(ctx, consts.LastScanTypeKey)).To(Equal("full"))
 			Expect(runScanner(ctx, false)).To(Succeed())
-			Expect(ds.Property(ctx).Get(consts.LastScanTypeKey)).To(Equal("quick"))
-			conf.Server.Scanner.CUESheetSupport = false
+			Expect(ds.Property().Get(ctx, consts.LastScanTypeKey)).To(Equal("quick"))
+			conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = false })
 			Expect(runScanner(ctx, false)).To(Succeed())
 			Expect(activeTracks()).To(HaveLen(2))
 			for _, track := range activeTracks() {
@@ -227,40 +227,40 @@ var _ = Describe("Scanner", func() {
 		})
 
 		It("refreshes unchanged files after upgrading the CUE source policy", func() {
-			conf.Server.Scanner.CUESheetSupport = true
+			conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = true })
 			Expect(runScanner(ctx, false)).To(Succeed())
-			Expect(ds.Property(ctx).Put(consts.ScannerCUESourceVersionKey, "lossless-to-wav-v1")).To(Succeed())
+			Expect(ds.Property().Put(ctx, consts.ScannerCUESourceVersionKey, "lossless-to-wav-v1")).To(Succeed())
 			Expect(runScanner(ctx, false)).To(Succeed())
-			Expect(ds.Property(ctx).Get(consts.LastScanTypeKey)).To(Equal("full"))
-			Expect(ds.Property(ctx).Get(consts.ScannerCUESourceVersionKey)).To(Equal(consts.ScannerCUESourceVersion))
+			Expect(ds.Property().Get(ctx, consts.LastScanTypeKey)).To(Equal("full"))
+			Expect(ds.Property().Get(ctx, consts.ScannerCUESourceVersionKey)).To(Equal(consts.ScannerCUESourceVersion))
 			Expect(runScanner(ctx, false)).To(Succeed())
-			Expect(ds.Property(ctx).Get(consts.LastScanTypeKey)).To(Equal("quick"))
+			Expect(ds.Property().Get(ctx, consts.LastScanTypeKey)).To(Equal("quick"))
 		})
 
 		It("retries a CUE refresh after a failed scan", func() {
-			conf.Server.Scanner.CUESheetSupport = true
+			conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = true })
 			mfRepo.GetMissingAndMatchingError = errors.New("CUE refresh interrupted")
 			Expect(runScanner(ctx, false)).NotTo(Succeed())
-			Expect(ds.Property(ctx).Get(consts.ScannerCUERefreshPendingKey)).To(Equal("true"))
-			Expect(ds.Property(ctx).Get(consts.ScannerCUESheetSupportKey)).To(Equal("false"))
+			Expect(ds.Property().Get(ctx, consts.ScannerCUERefreshPendingKey)).To(Equal("true"))
+			Expect(ds.Property().Get(ctx, consts.ScannerCUESheetSupportKey)).To(Equal("false"))
 			mfRepo.GetMissingAndMatchingError = nil
 			Expect(runScanner(ctx, false)).To(Succeed())
 			Expect(activeTracks()).To(HaveLen(4))
-			Expect(ds.Property(ctx).Get(consts.ScannerCUERefreshPendingKey)).To(Equal("false"))
+			Expect(ds.Property().Get(ctx, consts.ScannerCUERefreshPendingKey)).To(Equal("false"))
 		})
 
 		DescribeTable("keeps a refresh pending after a selective scan",
 			func(enabled bool, expectedTracks int) {
-				conf.Server.Scanner.CUESheetSupport = true
+				conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = true })
 				_, err := s.ScanFolders(ctx, false, []model.ScanTarget{{LibraryID: 1, FolderPath: "one"}})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(activeTracks()).To(HaveLen(3))
-				Expect(ds.Property(ctx).Get(consts.ScannerCUERefreshPendingKey)).To(Equal("true"))
-				conf.Server.Scanner.CUESheetSupport = enabled
+				Expect(ds.Property().Get(ctx, consts.ScannerCUERefreshPendingKey)).To(Equal("true"))
+				conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = enabled })
 				Expect(runScanner(ctx, false)).To(Succeed())
 				Expect(activeTracks()).To(HaveLen(expectedTracks))
-				Expect(ds.Property(ctx).Get(consts.LastScanTypeKey)).To(Equal("full"))
-				Expect(ds.Property(ctx).Get(consts.ScannerCUERefreshPendingKey)).To(Equal("false"))
+				Expect(ds.Property().Get(ctx, consts.LastScanTypeKey)).To(Equal("full"))
+				Expect(ds.Property().Get(ctx, consts.ScannerCUERefreshPendingKey)).To(Equal("false"))
 			},
 			Entry("until all folders are refreshed", true, 4),
 			Entry("even if the setting is reverted", false, 2),

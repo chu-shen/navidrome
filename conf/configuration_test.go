@@ -166,7 +166,7 @@ var _ = Describe("Configuration", func() {
 			GinkgoT().Setenv("ND_SCANNER_CUESHEETSUPPORT", "true")
 			conf.InitConfig("", true)
 			conf.Load(true)
-			Expect(conf.Server.Scanner.CUESheetSupport).To(BeTrue())
+			Expect(conf.Server().Scanner.CUESheetSupport).To(BeTrue())
 		})
 
 		It("exits with fatal error when both ND_ and canonical key exist", func() {

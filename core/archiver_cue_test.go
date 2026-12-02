@@ -12,16 +12,13 @@ import (
 	"time"
 
 	"github.com/navidrome/navidrome/conf"
-	"github.com/navidrome/navidrome/conf/configtest"
 	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core"
 	"github.com/navidrome/navidrome/core/ffmpeg"
 	"github.com/navidrome/navidrome/core/stream"
 	"github.com/navidrome/navidrome/model"
-	"github.com/navidrome/navidrome/tests"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/stretchr/testify/mock"
 )
 
 type cueArchiveTranscodingRepo struct{ model.TranscodingRepository }
@@ -35,6 +32,35 @@ func (cueArchiveTranscodingRepo) FindByFormat(format string) (*model.Transcoding
 	return nil, model.ErrNotFound
 }
 
+type cueArchiveMediaFiles struct {
+	model.MediaFileRepository
+	files model.MediaFiles
+}
+
+func (r cueArchiveMediaFiles) GetAll(context.Context, ...model.QueryOptions) (model.MediaFiles, error) {
+	return r.files, nil
+}
+
+type cueArchivePlaylists struct {
+	model.PlaylistRepository
+	playlist *model.Playlist
+}
+
+func (r cueArchivePlaylists) GetWithTracks(context.Context, string, bool, bool) (*model.Playlist, error) {
+	return r.playlist, nil
+}
+
+// cueArchiveDS serves the three repository lookups an archive export performs.
+type cueArchiveDS struct {
+	model.DataStore
+	mediaFiles model.MediaFileRepository
+	playlists  model.PlaylistRepository
+}
+
+func (d cueArchiveDS) MediaFile() model.MediaFileRepository     { return d.mediaFiles }
+func (d cueArchiveDS) Playlist() model.PlaylistRepository       { return d.playlists }
+func (d cueArchiveDS) Transcoding() model.TranscodingRepository { return cueArchiveTranscodingRepo{} }
+
 var _ = Describe("CUE archive downloads", func() {
 	It("streams mixed playlist exports with WAV names for APE CUE tracks", func() {
 		ctx := GinkgoT().Context()
@@ -46,11 +72,11 @@ var _ = Describe("CUE archive downloads", func() {
 		cueTrack := model.MediaFile{ID: "cue", Path: source, Suffix: "ape", CueTrack: 2, CueStartSample: boundary,
 			SampleRate: 96000, Channels: 2, BitDepth: new(24), Artist: "Artist", Title: "Second", Duration: 3 - 92.0/75}
 		ordinaryTrack := model.MediaFile{ID: "ordinary", Path: ordinary, Suffix: "mp3", Artist: "Other", Title: "Song"}
-		repo := &mockPlaylistRepository{}
-		repo.On("GetWithTracks", "playlist", true, false).Return(&model.Playlist{ID: "playlist", Name: "Mixed",
-			Tracks: []model.PlaylistTrack{{MediaFile: cueTrack}, {MediaFile: ordinaryTrack}}}, nil)
-		ds := &mockDataStore{DataStore: &tests.MockDataStore{}}
-		ds.On("Playlist", mock.Anything).Return(repo)
+		ds := cueArchiveDS{
+			mediaFiles: cueArchiveMediaFiles{},
+			playlists: cueArchivePlaylists{playlist: &model.Playlist{ID: "playlist", Name: "Mixed",
+				Tracks: []model.PlaylistTrack{{MediaFile: cueTrack}, {MediaFile: ordinaryTrack}}}},
+		}
 		arch := core.NewArchiver(stream.NewMediaStreamer(ds, nil, nil), &fakeDecider{}, ds, &mockShare{},
 			&mockCoverArt{images: map[string][]byte{}})
 		GinkgoT().Setenv("TMPDIR", filepath.Join(GinkgoT().TempDir(), "does-not-exist"))
@@ -87,11 +113,12 @@ var _ = Describe("CUE archive downloads", func() {
 
 	DescribeTable("exports distinct audio segments with unique names",
 		func(format, sourceFormat string, multiDisc bool) {
-			DeferCleanup(configtest.SetupConfig())
 			ctx := context.Background()
 			dir := GinkgoT().TempDir()
-			conf.Server.CacheFolder = conf.NewDir(filepath.Join(dir, "cache"))
-			conf.Server.TranscodingCacheSize = "10MB"
+			conf.Update(func(c *conf.Options) {
+				c.CacheFolder = conf.NewDir(filepath.Join(dir, "cache"))
+				c.TranscodingCacheSize = "10MB"
+			})
 			source := filepath.Join(dir, "album."+sourceFormat)
 			binary, err := exec.LookPath("ffmpeg")
 			Expect(err).NotTo(HaveOccurred())
@@ -109,10 +136,7 @@ var _ = Describe("CUE archive downloads", func() {
 					CueTrack: i + 1, CueStartSample: int64(i * 44100), CueEndSample: int64((i + 1) * 44100),
 					SampleRate: 44100, Channels: 1, Duration: 1})
 			}
-			repo := &mockMediaFileRepository{}
-			repo.On("GetAll", mock.Anything).Return(tracks, nil)
-			ds := &mockDataStore{DataStore: &tests.MockDataStore{MockedTranscoding: cueArchiveTranscodingRepo{}}}
-			ds.On("MediaFile", mock.Anything).Return(repo)
+			ds := cueArchiveDS{mediaFiles: cueArchiveMediaFiles{files: tracks}}
 			cache := stream.NewTranscodingCache()
 			Eventually(func() bool { return cache.Available(ctx) }, 10*time.Second).Should(BeTrue())
 			arch := core.NewArchiver(stream.NewMediaStreamer(ds, ffmpeg.New(), cache), &fakeDecider{}, ds, &mockShare{},
