@@ -167,6 +167,12 @@ func loadDir(ctx context.Context, job *scanJob, dirPath string, checker *IgnoreC
 			if !ok {
 				continue
 			}
+			// An archive is walked as a folder, so its members are scanned like real files.
+			if conf.Server().Scanner.ArchiveSupport && storage.IsArchiveName(name) {
+				children = append(children, entryPath)
+				folder.numSubFolders++
+				continue
+			}
 			switch {
 			case strings.EqualFold(path.Ext(name), ".cue"):
 				folder.cueFiles[entry.Name()] = entry

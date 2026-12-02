@@ -169,6 +169,7 @@ type Options struct {
 
 type scannerOptions struct {
 	CUESheetSupport       bool // Expand WAV/FLAC/APE CUE images into virtual WAV tracks (FLAC/APE need FFmpeg)
+	ArchiveSupport        bool // Read zip and rar archives as if they were folders
 	Enabled               bool
 	Schedule              string
 	WatcherWait           time.Duration
@@ -1073,6 +1074,7 @@ func setViperDefaults() {
 	viper.SetDefault("jukebox.adminonly", true)
 	viper.SetDefault("scanner.enabled", true)
 	viper.SetDefault("scanner.cuesheetsupport", false)
+	viper.SetDefault("scanner.archivesupport", false)
 	viper.SetDefault("scanner.schedule", "0")
 	viper.SetDefault("scanner.extractor", consts.DefaultScannerExtractor)
 	viper.SetDefault("scanner.watcherwait", consts.DefaultWatcherWait)

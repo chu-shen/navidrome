@@ -4,6 +4,8 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+
+	"github.com/navidrome/navidrome/core/storage"
 )
 
 // archivePath resolves a library path that leads into an archive. Its components are
@@ -16,7 +18,7 @@ func (lfs *localFS) archivePath(name string) (*archiveIndex, string, bool, error
 	}
 	parts := strings.Split(name, "/")
 	for i := 1; i <= len(parts); i++ {
-		if !IsArchiveName(parts[i-1]) {
+		if !storage.IsArchiveName(parts[i-1]) {
 			continue
 		}
 		archive := strings.Join(parts[:i], "/")
@@ -35,7 +37,7 @@ func (lfs *localFS) archivePath(name string) (*archiveIndex, string, bool, error
 
 func hasArchiveComponent(name string) bool {
 	for part := range strings.SplitSeq(name, "/") {
-		if IsArchiveName(part) {
+		if storage.IsArchiveName(part) {
 			return true
 		}
 	}
@@ -87,3 +89,5 @@ func (lfs *localFS) Stat(name string) (fs.FileInfo, error) {
 	}
 	return archiveFileInfo{name: m.Path, size: m.Size, modTime: m.ModTime}, nil
 }
+
+

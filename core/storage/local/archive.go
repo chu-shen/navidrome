@@ -13,21 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/navidrome/navidrome/log"
 	"github.com/nwaples/rardecode/v2"
 )
-
-// archiveSuffixes are the container formats read as folders. Anything else stays an opaque file.
-var archiveSuffixes = []string{".zip", ".rar"}
-
-// IsArchiveName reports whether a file name has a suffix the scanner can read as a folder.
-func IsArchiveName(name string) bool {
-	for _, suffix := range archiveSuffixes {
-		if strings.EqualFold(path.Ext(name), suffix) {
-			return true
-		}
-	}
-	return false
-}
 
 // archiveMember is one entry of an archive's index.
 type archiveMember struct {
@@ -442,6 +430,9 @@ func readArchiveIndex(absPath string) (*archiveIndex, error) {
 	if err != nil {
 		return nil, err
 	}
+	if idx.solid {
+		log.Warn("Archive is solid: every member is decoded from the archive start up to it", "archive", absPath)
+	}
 	archiveIndexes.put(key, idx)
 	return idx, nil
 }
@@ -527,3 +518,4 @@ func (idx *archiveIndex) readRar() error {
 		})
 	}
 }
+

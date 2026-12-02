@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/navidrome/navidrome/core/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -29,10 +30,10 @@ func writeTestZip(path string, files map[string]string) {
 
 var _ = Describe("archive", func() {
 	It("recognises the supported container formats", func() {
-		Expect(IsArchiveName("album.zip")).To(BeTrue())
-		Expect(IsArchiveName("album.RAR")).To(BeTrue())
-		Expect(IsArchiveName("album.7z")).To(BeFalse())
-		Expect(IsArchiveName("album.flac")).To(BeFalse())
+		Expect(storage.IsArchiveName("album.zip")).To(BeTrue())
+		Expect(storage.IsArchiveName("album.RAR")).To(BeTrue())
+		Expect(storage.IsArchiveName("album.7z")).To(BeFalse())
+		Expect(storage.IsArchiveName("album.flac")).To(BeFalse())
 	})
 
 	It("lists a zip as a directory tree and reads its members", func() {
@@ -160,3 +161,5 @@ var _ = Describe("archive", func() {
 		Expect(plain.Close()).To(Succeed())
 	})
 })
+
+

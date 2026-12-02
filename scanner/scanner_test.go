@@ -1,10 +1,14 @@
 package scanner_test
 
 import (
+	"archive/zip"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
 	"sync/atomic"
 	"testing/fstest"
 	"time"
@@ -98,6 +102,36 @@ var _ = Describe("Scanner", func() {
 		}
 		return queued
 	}
+
+	It("scans an archive as a folder tree when archive support is enabled", func() {
+		conf.Update(func(c *conf.Options) { c.Scanner.ArchiveSupport = true })
+		root := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(root, "music"), 0o755)).To(Succeed())
+		f, err := os.Create(filepath.Join(root, "music", "album.zip"))
+		Expect(err).NotTo(HaveOccurred())
+		zw := zip.NewWriter(f)
+		for _, name := range []string{"CD/01.flac", "CD/02.flac", "cover.jpg"} {
+			w, err := zw.Create(name)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = w.Write([]byte(name))
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(zw.Close()).To(Succeed())
+		Expect(f.Close()).To(Succeed())
+
+		persistencetest.SetLibraries(ctx, ds, root)
+		Expect(runScanner(ctx, false)).To(Succeed())
+
+		folders, err := ds.Folder().GetAll(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		byPath := make(map[string]model.Folder, len(folders))
+		for _, folder := range folders {
+			byPath[path.Join(folder.Path, folder.Name)] = folder
+		}
+		Expect(byPath).To(HaveKey("music/album.zip"))
+		Expect(byPath).To(HaveKey("music/album.zip/CD"))
+		Expect(byPath["music/album.zip/CD"].NumAudioFiles).To(Equal(2))
+	})
 
 	It("refreshes sidecar CUE tracks when a sheet is edited, shortened, and removed", func() {
 		conf.Update(func(c *conf.Options) { c.Scanner.CUESheetSupport = true })
@@ -1715,3 +1749,4 @@ func (r *failingMissingMatching) GetMissingAndMatching(ctx context.Context, libI
 	}
 	return r.MediaFileRepository.GetMissingAndMatching(ctx, libID)
 }
+
