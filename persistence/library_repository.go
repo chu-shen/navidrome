@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/deluan/rest"
 	"github.com/navidrome/navidrome/conf"
 	. "github.com/navidrome/navidrome/db/sqlb"
-	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/utils/run"
@@ -34,7 +34,7 @@ func ClearLibraryPathCache() {
 	clear(libCache)
 }
 
-func NewLibraryRepository(db sqlrun.Runner) model.LibraryRepository {
+func NewLibraryRepository(db DBTX) model.LibraryRepository {
 	r := &libraryRepository{}
 	r.db = db
 	r.tableName = "library"
@@ -80,17 +80,16 @@ func (r *libraryRepository) GetPath(ctx context.Context, id int) (string, error)
 
 // insert writes every column of l. A zero ID lets SQLite assign one, which is stored back in l.
 func (r *libraryRepository) insert(ctx context.Context, l *model.Library) error {
-	values, err := sqlrun.ColumnValues(l)
-	if err != nil {
-		return err
-	}
-	newID, err := r.queryValue[int](ctx, Insert(r.tableName).SetMap(values).Suffix("RETURNING id"))
+	newID, err := r.queryValue[int](ctx, Insert(r.tableName).Model(l).Suffix("RETURNING id"))
 	if err != nil {
 		return err
 	}
 	l.ID = newID
 	return nil
 }
+
+// libraryUpdateColumns are the columns Put may update. The others are set on insert or by the scanner.
+var libraryUpdateColumns = []string{"name", "path", "remote_path", "default_new_users", "pid_album", "pid_track"}
 
 func (r *libraryRepository) Put(ctx context.Context, l *model.Library, colsToUpdate ...string) error {
 	if l.ID == model.DefaultLibraryID {
@@ -111,16 +110,16 @@ func (r *libraryRepository) Put(ctx context.Context, l *model.Library, colsToUpd
 		err = r.insert(ctx, l)
 	} else {
 		// Try to update first
-		cols := selectUpdateColumns(map[SQL]any{
-			"name":              l.Name,
-			"path":              l.Path,
-			"remote_path":       l.RemotePath,
-			"default_new_users": l.DefaultNewUsers,
-			"pid_album":         l.PIDAlbum,
-			"pid_track":         l.PIDTrack,
-		}, colsToUpdate...)
-		cols["updated_at"] = l.UpdatedAt
-		sq := Update(r.tableName).SetMap(cols).Where(Eq{"id": l.ID})
+		cols := libraryUpdateColumns
+		if len(colsToUpdate) > 0 {
+			cols = nil
+			for _, c := range colsToUpdate {
+				if col := toSnakeCase(c); slices.Contains(libraryUpdateColumns, col) {
+					cols = append(cols, col)
+				}
+			}
+		}
+		sq := Update(r.tableName).Model(l, append(cols, "updated_at")...).Where(Eq{"id": l.ID})
 		rowsAffected, updateErr := r.executeSQL(ctx, sq)
 		if updateErr != nil {
 			return updateErr

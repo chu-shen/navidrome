@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/deluan/rest"
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/db/sqlb"
-	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/id"
@@ -77,6 +77,22 @@ var _ = Describe("UserRepository", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(actual.Password).To(Equal("newpass"))
 		})
+		It("keeps created_at when it updates an existing user", func() {
+			u := model.User{ID: id.NewRandom(), UserName: "created-at-user", Name: "Before", NewPassword: "pass"}
+			Expect(repo.Put(ctx, &u)).To(Succeed())
+			DeferCleanup(func() { _, _ = sqlb.Delete("user").Where(sqlb.Eq{"id": u.ID}).Exec(ctx, testDB()) })
+			original := time.Date(2019, 6, 1, 12, 0, 0, 0, time.UTC)
+			_, err := sqlb.Update("user").Set("created_at", original).Where(sqlb.Eq{"id": u.ID}).Exec(ctx, testDB())
+			Expect(err).ToNot(HaveOccurred())
+
+			u.Name, u.NewPassword, u.CreatedAt = "After", "", time.Now()
+			Expect(repo.Put(ctx, &u)).To(Succeed())
+
+			actual, err := repo.Get(ctx, u.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(actual.Name).To(Equal("After"))
+			Expect(actual.CreatedAt).To(BeTemporally("~", original, time.Second))
+		})
 		It("never logs the stored password, on insert or update, but still logs the user name", func() {
 			logs := captureTraceLogs()
 			storedPassword := func(id string) string {
@@ -109,8 +125,8 @@ var _ = Describe("UserRepository", func() {
 		})
 		It("reads back a user row inserted without scrobble_filter", func() {
 			// Guards the column's NOT NULL DEFAULT '': rows predating the migration must stay scannable
-			_, err := sqlrun.Exec(ctx, testDB(), sqlb.Expr("insert into user (id, user_name, name, email, password, created_at, updated_at) "+
-				"values ('u-rawsql', 'u-rawsql', 'Raw', '', '', datetime('now'), datetime('now'))"))
+			_, err := sqlb.Expr("insert into user (id, user_name, name, email, password, created_at, updated_at) "+
+				"values ('u-rawsql', 'u-rawsql', 'Raw', '', '', datetime('now'), datetime('now'))").Exec(ctx, testDB())
 			Expect(err).ToNot(HaveOccurred())
 
 			saved, err := repo.Get(ctx, "u-rawsql")
@@ -128,7 +144,7 @@ var _ = Describe("UserRepository", func() {
 			tx, err := testDB().BeginTx(ctx, nil)
 			Expect(err).ToNot(HaveOccurred())
 			DeferCleanup(func() { _ = tx.Rollback() })
-			_, err = sqlrun.Exec(ctx, tx, sqlb.Expr("delete from user"))
+			_, err = sqlb.Expr("delete from user").Exec(ctx, tx)
 			Expect(err).ToNot(HaveOccurred())
 			txRepo := NewUserRepository(tx).(*userRepository)
 			Expect(txRepo.Put(ctx, &model.User{ID: "u-rekey", UserName: "rekeyed-user", NewPassword: "rekeyed-password"})).To(Succeed())

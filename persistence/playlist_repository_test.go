@@ -7,11 +7,11 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/deluan/rest"
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/db/sqlb"
-	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/criteria"
@@ -285,7 +285,7 @@ var _ = Describe("PlaylistRepository", func() {
 		It("does not leak an annotation row of another item_type sharing the playlist id", func() {
 			// Older builds (and the star fallthrough) can leave a media_file-typed row
 			// under a playlist id; the item_type-scoped join must not surface or dupe it.
-			_, err := sqlrun.Exec(ctx, testDB(), sqlb.Expr("INSERT INTO annotation (user_id, item_id, item_type, starred) VALUES (?, ?, 'media_file', 1)", "userid", plsID))
+			_, err := sqlb.Expr("INSERT INTO annotation (user_id, item_id, item_type, starred) VALUES (?, ?, 'media_file', 1)", "userid", plsID).Exec(ctx, testDB())
 			Expect(err).ToNot(HaveOccurred())
 
 			p, err := repo.Get(ctx, plsID)
@@ -315,6 +315,23 @@ var _ = Describe("PlaylistRepository", func() {
 	})
 
 	Describe("Put", func() {
+		It("keeps CreatedAt when updating an existing playlist", func() {
+			pls := model.Playlist{Name: "Created At", OwnerID: "userid"}
+			Expect(repo.Put(ctx, &pls)).To(Succeed())
+			DeferCleanup(func() { Expect(repo.Delete(ctx, pls.ID)).To(Succeed()) })
+			created, err := repo.Get(ctx, pls.ID)
+			Expect(err).ToNot(HaveOccurred())
+
+			pls.CreatedAt = time.Date(2019, 6, 1, 12, 0, 0, 0, time.UTC)
+			pls.Name = "Created At (renamed)"
+			Expect(repo.Put(ctx, &pls)).To(Succeed())
+
+			saved, err := repo.Get(ctx, pls.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(saved.Name).To(Equal("Created At (renamed)"))
+			Expect(saved.CreatedAt).To(BeTemporally("==", created.CreatedAt))
+		})
+
 		It("does not overwrite counters when saving a smart playlist", func() {
 			pls := model.Playlist{Name: "Smart Counters", OwnerID: "userid", Rules: &criteria.Criteria{
 				Expression: criteria.All{criteria.Contains{"title": "love"}},
@@ -323,7 +340,7 @@ var _ = Describe("PlaylistRepository", func() {
 			DeferCleanup(func() { Expect(repo.Delete(ctx, pls.ID)).To(Succeed()) })
 
 			// Simulate a previous evaluation having stored the counters
-			_, err := sqlrun.Exec(ctx, testDB(), sqlb.Expr("update playlist set song_count = 42, duration = 123, size = 456 where id = ?", pls.ID))
+			_, err := sqlb.Expr("update playlist set song_count = 42, duration = 123, size = 456 where id = ?", pls.ID).Exec(ctx, testDB())
 			Expect(err).ToNot(HaveOccurred())
 
 			pls.SongCount = 0
@@ -522,8 +539,8 @@ var _ = Describe("PlaylistRepository", func() {
 			Expect(repo.Put(ctx, &pls)).To(Succeed())
 			DeferCleanup(func() { Expect(repo.Delete(ctx, pls.ID)).To(Succeed()) })
 			// Rows as an older version stored them, with an unknown id between real tracks
-			_, err := sqlrun.Exec(ctx, testDB(), sqlb.Expr(`INSERT INTO playlist_tracks (playlist_id, media_file_id, id)
-				VALUES (?, '1001', 1), (?, 'no-such-track', 2), (?, '1002', 3)`, pls.ID, pls.ID, pls.ID))
+			_, err := sqlb.Expr(`INSERT INTO playlist_tracks (playlist_id, media_file_id, id)
+				VALUES (?, '1001', 1), (?, 'no-such-track', 2), (?, '1002', 3)`, pls.ID, pls.ID, pls.ID).Exec(ctx, testDB())
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(repo.(*playlistRepository).removeOrphans(ctx)).To(Succeed())

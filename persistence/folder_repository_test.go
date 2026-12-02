@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/navidrome/navidrome/db/sqlb"
-	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/request"
@@ -41,8 +41,8 @@ var _ = Describe("FolderRepository", func() {
 	AfterEach(func() {
 		// Clean up only test folders created by our tests (paths starting with "Test")
 		// This prevents interference with fixture data needed by other tests
-		_, _ = sqlrun.Exec(ctx, conn, sqlb.Expr("DELETE FROM folder WHERE library_id = 1 AND path LIKE 'Test%'"))
-		_, _ = sqlrun.Exec(ctx, conn, sqlb.Expr("DELETE FROM library WHERE id = ?", otherLib.ID))
+		_, _ = sqlb.Expr("DELETE FROM folder WHERE library_id = 1 AND path LIKE 'Test%'").Exec(ctx, conn)
+		_, _ = sqlb.Expr("DELETE FROM library WHERE id = ?", otherLib.ID).Exec(ctx, conn)
 	})
 
 	Describe("folderSubtreeFilter", func() {
@@ -64,7 +64,7 @@ var _ = Describe("FolderRepository", func() {
 				Expect(repo.Put(ctx, f)).To(Succeed())
 			}
 			DeferCleanup(func() {
-				_, _ = sqlrun.Exec(ctx, conn, sqlb.Expr("DELETE FROM folder WHERE name LIKE 'TestSubtree%' OR path LIKE 'TestSubtree%'"))
+				_, _ = sqlb.Expr("DELETE FROM folder WHERE name LIKE 'TestSubtree%' OR path LIKE 'TestSubtree%'").Exec(ctx, conn)
 			})
 		})
 
@@ -78,6 +78,24 @@ var _ = Describe("FolderRepository", func() {
 
 		It("matches the whole library for the root path", func() {
 			Expect(matching(".")).To(ContainElements(parent.ID, child.ID, grandchild.ID, other.ID))
+		})
+	})
+
+	Describe("Put", func() {
+		It("keeps CreatedAt when updating an existing folder", func() {
+			original := time.Date(2019, 6, 1, 12, 0, 0, 0, time.UTC)
+			f := model.NewFolder(testLib, "TestCreatedAt/Album")
+			f.CreatedAt = original
+			Expect(repo.Put(ctx, f)).To(Succeed())
+
+			f.CreatedAt = time.Now()
+			f.Hash = "changed"
+			Expect(repo.Put(ctx, f)).To(Succeed())
+
+			saved, err := repo.Get(ctx, f.ID)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(saved.Hash).To(Equal("changed"))
+			Expect(saved.CreatedAt).To(BeTemporally("~", original, time.Second))
 		})
 	})
 
@@ -400,7 +418,7 @@ var _ = Describe("FolderRepository", func() {
 
 			// Force the folder's updated_at to the past so GetTouchedWithPlaylists
 			// (which gates on updated_at > last_scan_at) would NOT return it.
-			_, err := sqlrun.Exec(ctx, conn, sqlb.Expr("UPDATE folder SET updated_at = ? WHERE id = ?", "2000-01-01 00:00:00", withPls.ID))
+			_, err := sqlb.Expr("UPDATE folder SET updated_at = ? WHERE id = ?", "2000-01-01 00:00:00", withPls.ID).Exec(ctx, conn)
 			Expect(err).ToNot(HaveOccurred())
 
 			var ids []string

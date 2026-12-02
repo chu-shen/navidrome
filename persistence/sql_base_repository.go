@@ -11,7 +11,6 @@ import (
 	"github.com/deluan/rest"
 	"github.com/navidrome/navidrome/conf"
 	. "github.com/navidrome/navidrome/db/sqlb"
-	"github.com/navidrome/navidrome/db/sqlrun"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	id2 "github.com/navidrome/navidrome/model/id"
@@ -34,7 +33,7 @@ import (
 // defined in the mappings will be allowed.
 type sqlRepository struct {
 	tableName SQL
-	db        sqlrun.Runner
+	db        DBTX
 
 	// Do not set these fields manually, they are set by the registerModel method
 	filterMappings     map[string]filterFunc
@@ -337,7 +336,7 @@ func (r sqlRepository) userSeesAllLibraries(ctx context.Context, visible []int) 
 func (r sqlRepository) visibleLibraryIDs(ctx context.Context) ([]int, error) {
 	user := loggedUser(ctx)
 	if user.IsAdmin || user.ID == invalidUserId {
-		return sqlrun.Column[int](ctx, r.db, Select("id").From("library"))
+		return Select("id").From("library").Column[int](ctx, r.db)
 	}
 	return slice.Map(user.Libraries, func(lib model.Library) int { return lib.ID }), nil
 }
@@ -367,7 +366,7 @@ func (r sqlRepository) resetSeededRandom(ctx context.Context, options []model.Qu
 
 // executeSQL runs sq and returns how many rows it changed.
 func (r sqlRepository) executeSQL(ctx context.Context, sq Sqlizer) (int64, error) {
-	res, err := sqlrun.Exec(ctx, r.db, sq)
+	res, err := ExecWith(ctx, r.db, sq)
 	if err != nil {
 		return 0, err
 	}
@@ -375,18 +374,18 @@ func (r sqlRepository) executeSQL(ctx context.Context, sq Sqlizer) (int64, error
 	return n, nil
 }
 
-func (r sqlRepository) queryOne[T any](ctx context.Context, sq Sqlizer) (T, error) {
-	res, err := sqlrun.One[T](ctx, r.db, sq)
+func (r sqlRepository) queryOne[T any](ctx context.Context, sq SelectBuilder) (T, error) {
+	res, err := sq.One[T](ctx, r.db)
 	return res, notFound(err)
 }
 
-func (r sqlRepository) queryOneMap(ctx context.Context, sq Sqlizer) (sqlrun.NullStringMap, error) {
-	res, err := sqlrun.OneMap(ctx, r.db, sq)
+func (r sqlRepository) queryOneMap(ctx context.Context, sq Sqlizer) (NullStringMap, error) {
+	res, err := OneMapWith(ctx, r.db, sq)
 	return res, notFound(err)
 }
 
 func (r sqlRepository) queryValue[T any](ctx context.Context, sq Sqlizer) (T, error) {
-	res, err := sqlrun.Value[T](ctx, r.db, sq)
+	res, err := ValueWith[T](ctx, r.db, sq)
 	return res, notFound(err)
 }
 
@@ -423,18 +422,14 @@ func (r sqlRepository) queryWithStableResults[T any](ctx context.Context, sq Sel
 	if len(options) > 0 && options[0].Offset > 0 {
 		sq = r.optimizePagination(sq, options[0])
 	}
-	rows, err := sqlrun.Query(ctx, r.db, sq)
-	if err != nil {
-		return nil, err
-	}
-	return sqlrun.Iter[T](rows), nil
+	return sq.Iter[T](ctx, r.db)
 }
 
 func (r sqlRepository) queryAll[S ~[]E, E any](ctx context.Context, sq SelectBuilder, options ...model.QueryOptions) (S, error) {
 	if len(options) > 0 && options[0].Offset > 0 {
 		sq = r.optimizePagination(sq, options[0])
 	}
-	return sqlrun.All[S](ctx, r.db, sq)
+	return sq.All[S](ctx, r.db)
 }
 
 // optimizePagination uses a less inefficient pagination, by not using OFFSET.
@@ -466,22 +461,17 @@ func (r sqlRepository) requireRow(ctx context.Context, id string) error {
 // updateOwned performs an atomic, ownership-restricted update of the row identified by id, for
 // repositories whose table has a user_id column. Non-admins can only update rows they own: the
 // ownership predicate is part of the UPDATE's WHERE clause, so a row owned by another user simply
-// does not match and no write happens. Ownership itself is immutable here: user_id is never written,
-// so no caller (admin included) can reassign a row to a different owner via an update. Unlike put,
-// it never falls through to an INSERT, so a non-matching id never creates a row.
+// does not match and no write happens. The models tag user_id noupdate, so no caller (admin included)
+// can reassign a row to a different owner via an update. Unlike put, it never falls through to an
+// INSERT, so a non-matching id never creates a row.
 //
 // When the update matches no row it classifies the failure: if the row exists but is owned by
 // another user it returns rest.ErrPermissionDenied, otherwise rest.ErrNotFound. The write itself is
 // still atomic; the extra lookup happens only on the failure path (count == 0), where no write
 // occurred, so there is no TOCTOU on the update.
 func (r sqlRepository) updateOwned[T any](ctx context.Context, id string, m *T, colsToUpdate ...string) error {
-	values, err := sqlrun.ColumnValues(m)
-	if err != nil {
-		return fmt.Errorf("error preparing values to write to DB: %w", err)
-	}
-	updateValues := filterUpdateValues(values, id, colsToUpdate...)
-	delete(updateValues, "user_id") // ownership is immutable on update
-	return r.updateOwnedRow(ctx, id, ownerOrAdmin, updateValues)
+	upd := Update(r.tableName).Model(m, colsToUpdate...).Set("id", id).Where(r.ownedRow(ctx, id, ownerOrAdmin))
+	return r.runRowWrite(ctx, id, upd)
 }
 
 // updateOwnedRow sets values on the row rowID if the logged-in user may write it under access.
@@ -556,41 +546,10 @@ func (r sqlRepository) putByMatch[T any](ctx context.Context, filter Sqlizer, id
 	return r.put(ctx, existing, m, colsToUpdate...)
 }
 
-// selectUpdateColumns keeps only the requested colsToUpdate (or all columns when none are
-// specified), dropping columns that must never be overwritten on update (created_at, birth_time).
-func selectUpdateColumns(values map[SQL]any, colsToUpdate ...string) map[SQL]any {
-	updateValues := map[SQL]any{}
-
-	c2upd := slice.ToMap(colsToUpdate, func(s string) (string, struct{}) {
-		return toSnakeCase(s), struct{}{}
-	})
-	for k, v := range values {
-		if _, found := c2upd[string(k)]; len(c2upd) == 0 || found {
-			updateValues[k] = v
-		}
-	}
-
-	delete(updateValues, "created_at")
-	// To avoid updating the media_file and album birth_time on each scan. Not the best solution, but it works for now
-	// TODO move to each repository when each repo has its own upsert method
-	delete(updateValues, "birth_time")
-	return updateValues
-}
-
-func filterUpdateValues(values map[SQL]any, id string, colsToUpdate ...string) map[SQL]any {
-	updateValues := selectUpdateColumns(values, colsToUpdate...)
-	updateValues["id"] = id
-	return updateValues
-}
-
 func (r sqlRepository) put[T any](ctx context.Context, id string, m *T, colsToUpdate ...string) (newId string, err error) {
-	values, err := sqlrun.ColumnValues(m)
-	if err != nil {
-		return "", fmt.Errorf("error preparing values to write to DB: %w", err)
-	}
 	// If there's an ID, try to update first
 	if id != "" {
-		update := Update(r.tableName).Where(Eq{"id": id}).SetMap(filterUpdateValues(values, id, colsToUpdate...))
+		update := Update(r.tableName).Model(m, colsToUpdate...).Set("id", id).Where(Eq{"id": id})
 		count, err := r.executeSQL(ctx, update)
 		if err != nil {
 			return "", err
@@ -600,11 +559,11 @@ func (r sqlRepository) put[T any](ctx context.Context, id string, m *T, colsToUp
 		}
 	}
 	// If it does not have an ID OR the ID was not found (when it is a new record with predefined id)
+	insert := Insert(r.tableName).Model(m)
 	if id == "" {
 		id = id2.NewRandom()
-		values["id"] = id
+		insert = insert.Set("id", id)
 	}
-	insert := Insert(r.tableName).SetMap(values)
 	_, err = r.executeSQL(ctx, insert)
 	return id, err
 }

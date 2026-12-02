@@ -1,4 +1,4 @@
-package sqlrun
+package sqlb
 
 import (
 	"database/sql"
@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/navidrome/navidrome/db/sqlb"
 )
 
 // postScanner is implemented by row structs that finish decoding after their columns are scanned.
@@ -47,9 +45,10 @@ func columnName(field string) string {
 
 type fieldInfo struct {
 	path      []int
-	column    sqlb.SQL
+	column    SQL
 	omitempty bool
 	writeonly bool
+	noupdate  bool
 }
 
 // field returns the field in v, allocating nil pointers to the structs that lead to it.
@@ -70,6 +69,8 @@ func (fi *fieldInfo) field(v reflect.Value) reflect.Value {
 type structInfo struct {
 	byColumn map[string]*fieldInfo // fields read from each column
 	writes   map[string]*fieldInfo // fields written to each column
+	byName   map[string]*fieldInfo // fields by lower-cased Go name
+	noUpdate map[SQL]bool          // written columns tagged noupdate
 	err      error
 }
 
@@ -87,11 +88,21 @@ func structInfoFor(t reflect.Type) *structInfo {
 	if si, ok := structInfos.Load(t); ok {
 		return si.(*structInfo)
 	}
-	si := &structInfo{byColumn: map[string]*fieldInfo{}, writes: map[string]*fieldInfo{}}
+	si := &structInfo{byColumn: map[string]*fieldInfo{}, writes: map[string]*fieldInfo{},
+		byName: map[string]*fieldInfo{}, noUpdate: map[SQL]bool{}}
 	if t.Kind() == reflect.Struct {
-		si.build(t, map[string]*fieldInfo{}, nil, false)
+		byName := map[string]*fieldInfo{}
+		si.build(t, byName, nil, false)
+		for name, fi := range byName {
+			si.byName[strings.ToLower(name)] = fi
+		}
+		for _, fi := range si.writes {
+			if fi.noupdate {
+				si.noUpdate[fi.column] = true
+			}
+		}
 	} else {
-		si.err = fmt.Errorf("sqlrun: %s is not a struct", t)
+		si.err = fmt.Errorf("sqlb: %s is not a struct", t)
 	}
 	actual, _ := structInfos.LoadOrStore(t, si)
 	return actual.(*structInfo)
@@ -126,6 +137,7 @@ func (si *structInfo) build(t reflect.Type, byName map[string]*fieldInfo, path [
 			path:      fpath,
 			omitempty: slices.Contains(options, "omitempty"),
 			writeonly: slices.Contains(options, "writeonly"),
+			noupdate:  slices.Contains(options, "noupdate"),
 		}
 		if prev, ok := byName[f.Name]; ok && len(fpath) >= len(prev.path) {
 			continue
@@ -137,10 +149,10 @@ func (si *structInfo) build(t reflect.Type, byName map[string]*fieldInfo, path [
 		if fReadonly {
 			continue
 		}
-		column, err := sqlb.Ident(col)
+		column, err := Ident(col)
 		if err != nil {
 			if si.err == nil {
-				si.err = fmt.Errorf("sqlrun: field %s of %s: %w", f.Name, t, err)
+				si.err = fmt.Errorf("sqlb: field %s of %s: %w", f.Name, t, err)
 			}
 			continue
 		}
