@@ -96,7 +96,7 @@ func (lfs *localFS) ReadTags(path ...string) (map[string]metadata.Info, error) {
 	// A member lives inside an archive, so its bytes come from this filesystem, not from
 	// os.DirFS. Only paths that reach into an archive need the extra extractor.
 	virtual := map[string]bool{}
-	if lfs.newExtractor != nil && slices.ContainsFunc(path, hasArchiveComponent) {
+	if lfs.newExtractor != nil && slices.ContainsFunc(path, storage.IsArchivePath) {
 		for _, p := range path {
 			if _, _, ok, _ := lfs.archivePath(p); ok {
 				virtual[p] = true
@@ -186,3 +186,4 @@ func (lfi localFileInfo) statxBirthTime() (time.Time, bool) {
 func init() {
 	storage.Register(storage.LocalSchemaID, newLocalStorage)
 }
+

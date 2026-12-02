@@ -17,3 +17,14 @@ func IsArchiveName(name string) bool {
 	}
 	return false
 }
+
+// IsArchivePath reports whether a library path leads into an archive, and therefore does not
+// name anything the operating system can open.
+func IsArchivePath(relPath string) bool {
+	for part := range strings.SplitSeq(relPath, "/") {
+		if IsArchiveName(part) {
+			return true
+		}
+	}
+	return false
+}

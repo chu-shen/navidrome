@@ -58,10 +58,15 @@ func NewTranscodeLimiter(maxConcurrent, maxPerUser int) TranscodeLimiter {
 type releasingReadCloser struct {
 	io.ReadCloser
 	release func()
+	// input is the stream fed to ffmpeg, when the source had no OS path to hand it.
+	input io.Closer
 }
 
 func (r *releasingReadCloser) Close() error {
 	err := r.ReadCloser.Close()
+	if r.input != nil {
+		err = errors.Join(err, r.input.Close())
+	}
 	r.release()
 	return err
 }

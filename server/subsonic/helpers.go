@@ -14,6 +14,7 @@ import (
 	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core/publicurl"
+	"github.com/navidrome/navidrome/core/storage"
 	"github.com/navidrome/navidrome/core/stream"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/request"
@@ -228,7 +229,10 @@ func childFromMediaFile(ctx context.Context, mf model.MediaFile) responses.Child
 	child.CoverArt = coverArtOrEmpty(mf.CoverArtID(), mf.ImageAbsent)
 	child.ContentType = mf.ContentType()
 
-	if ok && player.ReportRealPath {
+	// A member inside an archive has no path the client could open, so it always gets the
+	// synthetic one: reporting a real-looking path would send clients to a file that is not
+	// there.
+	if ok && player.ReportRealPath && !storage.IsArchivePath(mf.Path) {
 		child.Path = mf.AbsolutePath()
 	} else {
 		child.Path = fakePath(mf)

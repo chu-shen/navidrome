@@ -14,17 +14,44 @@ import (
 	"github.com/navidrome/navidrome/utils/pcmwave"
 )
 
+// PCMInput names where the audio comes from. A library file has an OS path, while a member
+// read out of an archive has none: it is re-opened for every decoder restart instead.
+type PCMInput struct {
+	Path string
+	Open func() (io.ReadCloser, error)
+}
+
+func pathInput(path string) PCMInput { return PCMInput{Path: path} }
+
 // ProbePCM obtains exact sample counts from the demuxer, without decoding audio.
 // Unlike the library's rounded duration, these counts can define a WAV header
 // and map arbitrary HTTP byte ranges back to source samples.
 func ProbePCM(ctx context.Context, path string) (*pcmwave.Source, error) {
+	return ProbePCMInput(ctx, pathInput(path))
+}
+
+// ProbePCMInput is ProbePCM for a source that may have no OS path.
+func ProbePCMInput(ctx context.Context, in PCMInput) (*pcmwave.Source, error) {
 	binary, err := ffmpegCmd()
 	if err != nil {
 		return nil, err
 	}
+	input := in.Path
+	rc, err := openInput(in)
+	if err != nil {
+		return nil, err
+	}
+	if rc != nil {
+		defer rc.Close()
+		input = "pipe:0"
+	}
+	cmd := exec.CommandContext(ctx, ffprobePath(binary), "-v", "error", "-select_streams", "a:0",
+		"-show_entries", "stream=codec_name,sample_rate,channels,bits_per_sample,bits_per_raw_sample,duration_ts,time_base,channel_layout", "-of", "json", input)
+	if rc != nil {
+		cmd.Stdin = rc
+	}
 	// #nosec G204 -- executable comes from server configuration; the scanner-owned source path is a separate argument.
-	data, err := exec.CommandContext(ctx, ffprobePath(binary), "-v", "error", "-select_streams", "a:0",
-		"-show_entries", "stream=codec_name,sample_rate,channels,bits_per_sample,bits_per_raw_sample,duration_ts,time_base,channel_layout", "-of", "json", path).Output()
+	data, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("probing CUE PCM source: %w", err)
 	}
@@ -86,7 +113,7 @@ func ProbePCM(ctx context.Context, path string) (*pcmwave.Source, error) {
 type PCMReader struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
-	path     string
+	in       PCMInput
 	source   *pcmwave.Source
 	end      int64
 	acquire  func(context.Context) (func(), error)
@@ -94,17 +121,31 @@ type PCMReader struct {
 	position int64
 	cmd      *exec.Cmd
 	pipe     io.ReadCloser
+	stdin    io.ReadCloser
 	stop     context.CancelFunc
 	release  func()
 	stderr   bytes.Buffer
 }
 
 func NewPCMReader(ctx context.Context, path string, source *pcmwave.Source, end int64, acquire func(context.Context) (func(), error)) *PCMReader {
+	return NewPCMReaderInput(ctx, pathInput(path), source, end, acquire)
+}
+
+// NewPCMReaderInput is NewPCMReader for a source that may have no OS path.
+func NewPCMReaderInput(ctx context.Context, in PCMInput, source *pcmwave.Source, end int64, acquire func(context.Context) (func(), error)) *PCMReader {
 	ctx, cancel := context.WithCancel(ctx)
 	if end == 0 {
 		end = source.Samples()
 	}
-	return &PCMReader{ctx: ctx, cancel: cancel, path: path, source: source, end: end, acquire: acquire, position: -1}
+	return &PCMReader{ctx: ctx, cancel: cancel, in: in, source: source, end: end, acquire: acquire, position: -1}
+}
+
+// openInput returns a stream to feed the decoder, or nil when the source is a path.
+func openInput(in PCMInput) (io.ReadCloser, error) {
+	if in.Open == nil {
+		return nil, nil
+	}
+	return in.Open()
 }
 
 func (r *PCMReader) ReadAt(p []byte, off int64) (int, error) {
@@ -166,13 +207,28 @@ func (r *PCMReader) start(off int64) error {
 	if seek > 0 {
 		args = append(args, "-ss", strconv.FormatInt(seek, 10))
 	}
-	args = append(args, "-i", r.path, "-map", "0:a:0", "-af", fmt.Sprintf("atrim=start_sample=%d:end_sample=%d,asetpts=PTS-STARTPTS", start-base, r.end-base))
+	input := r.in.Path
+	stdin, err := openInput(r.in)
+	if err != nil {
+		release()
+		r.release = nil
+		stop()
+		return err
+	}
+	if stdin != nil {
+		input = "pipe:0"
+	}
+	args = append(args, "-i", input, "-map", "0:a:0", "-af", fmt.Sprintf("atrim=start_sample=%d:end_sample=%d,asetpts=PTS-STARTPTS", start-base, r.end-base))
 	format := fmt.Sprintf("s%dle", r.source.Bits)
 	if r.source.Bits == 8 {
 		format = "u8"
 	}
 	args = append(args, "-c:a", "pcm_"+format, "-f", format, "pipe:1")
 	cmd := exec.CommandContext(ctx, binary, args...)
+	if stdin != nil {
+		cmd.Stdin = stdin
+		r.stdin = stdin
+	}
 	r.stderr.Reset()
 	cmd.Stderr = &limitedWriter{buf: &r.stderr, limit: 4096}
 	pipe, err := cmd.StdoutPipe()
@@ -199,6 +255,10 @@ func (r *PCMReader) closeDecoder() {
 	if r.stop != nil {
 		r.stop()
 		r.stop = nil
+	}
+	if r.stdin != nil {
+		_ = r.stdin.Close()
+		r.stdin = nil
 	}
 	if r.pipe != nil {
 		_ = r.pipe.Close()

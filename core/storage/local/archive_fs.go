@@ -13,7 +13,7 @@ import (
 // everything after it is the member path. The filesystem guarantees the two can never
 // collide: a name is either a file or a directory, never both.
 func (lfs *localFS) archivePath(name string) (*archiveIndex, string, bool, error) {
-	if !hasArchiveComponent(name) {
+	if !storage.IsArchivePath(name) {
 		return nil, "", false, nil
 	}
 	parts := strings.Split(name, "/")
@@ -33,15 +33,6 @@ func (lfs *localFS) archivePath(name string) (*archiveIndex, string, bool, error
 		return idx, strings.Join(parts[i:], "/"), true, nil
 	}
 	return nil, "", false, nil
-}
-
-func hasArchiveComponent(name string) bool {
-	for part := range strings.SplitSeq(name, "/") {
-		if storage.IsArchiveName(part) {
-			return true
-		}
-	}
-	return false
 }
 
 func (lfs *localFS) Open(name string) (fs.File, error) {
@@ -89,5 +80,6 @@ func (lfs *localFS) Stat(name string) (fs.FileInfo, error) {
 	}
 	return archiveFileInfo{name: m.Path, size: m.Size, modTime: m.ModTime}, nil
 }
+
 
 

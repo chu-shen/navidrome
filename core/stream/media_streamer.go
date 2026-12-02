@@ -310,7 +310,7 @@ func NewTranscodingCache() TranscodingCache {
 				transcodingCtx = request.AddValues(context.Background(), ctx)
 			}
 
-			out, err := job.ms.transcoder.Transcode(transcodingCtx, ffmpeg.TranscodeOptions{
+			opts := ffmpeg.TranscodeOptions{
 				Command:    command,
 				Format:     job.format,
 				FilePath:   job.filePath,
@@ -320,16 +320,35 @@ func NewTranscodingCache() TranscodingCache {
 				Channels:   job.channels,
 				Offset:     job.offset,
 				Duration:   job.mf.Duration,
-			})
+			}
+			// An archive member has no OS path to give ffmpeg, so it is piped instead.
+			var input io.ReadCloser
+			source, err := storage.OpenFile(job.mf.LibraryPath, job.mf.Path)
 			if err != nil {
 				release()
+				log.Error(ctx, "Error opening file for transcoding", "id", job.mf.ID, err)
+				return nil, os.ErrInvalid
+			}
+			if osFile, ok := source.(*os.File); ok {
+				_ = source.Close()
+				opts.FilePath = osFile.Name()
+			} else {
+				input = source
+				opts.Input = source
+			}
+			out, err := job.ms.transcoder.Transcode(transcodingCtx, opts)
+			if err != nil {
+				release()
+				if input != nil {
+					_ = input.Close()
+				}
 				log.Error(ctx, "Error starting transcoder", "id", job.mf.ID, err)
 				return nil, os.ErrInvalid
 			}
 			// Tie the slot to the ffmpeg process: copyAndClose calls Close
 			// on this reader after io.Copy returns, which is exactly when
 			// ffmpeg has exited (either EOF or context cancellation).
-			return &releasingReadCloser{ReadCloser: out, release: release}, nil
+			return &releasingReadCloser{ReadCloser: out, release: release, input: input}, nil
 		})
 }
 

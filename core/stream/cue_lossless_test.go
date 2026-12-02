@@ -42,7 +42,7 @@ func TestCUELosslessSourcesExposeSeekableWAV(t *testing.T) {
 				require.Len(t, original, tc.seconds*tc.rate*2*tc.bits/8)
 				t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "does-not-exist"))
 				start := int64((tc.seconds-2)*tc.rate + 17*(tc.rate/75))
-				mf := model.MediaFile{ID: "cue-lossless", Path: source, Suffix: suffix, CueTrack: 2, CueStartSample: start,
+				mf := model.MediaFile{ID: "cue-lossless", Path: filepath.Base(source), LibraryPath: filepath.Dir(source), Suffix: suffix, CueTrack: 2, CueStartSample: start,
 					SampleRate: tc.rate, Channels: 2, BitDepth: new(tc.bits), Duration: 2 - 17.0/75, Title: "Second", TrackNumber: 2}
 				// No transcoder/encoder object and no cache: only the on-demand PCM decoder.
 				ms := NewMediaStreamer(nil, nil, nil)
@@ -149,7 +149,7 @@ func TestCUEMultichannelFLACPreservesWAVLayout(t *testing.T) {
 	original, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", source, "-f", "s24le", "-").Output()
 	require.NoError(t, err)
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "does-not-exist"))
-	mf := model.MediaFile{Path: source, Suffix: "flac", CueTrack: 1, CueStartSample: 13 * 640, CueEndSample: 57 * 640,
+	mf := model.MediaFile{Path: filepath.Base(source), LibraryPath: filepath.Dir(source), Suffix: "flac", CueTrack: 1, CueStartSample: 13 * 640, CueEndSample: 57 * 640,
 		SampleRate: 48000, Channels: 6, BitDepth: new(24), Title: "Surround"}
 	s, err := NewMediaStreamer(nil, nil, nil).NewStream(t.Context(), &mf, Request{})
 	require.NoError(t, err)
@@ -167,3 +167,4 @@ func TestCUEMultichannelFLACPreservesWAVLayout(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "5.1", strings.TrimSpace(string(layout)))
 }
+

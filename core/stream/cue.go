@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 
@@ -43,7 +44,11 @@ func (ms *mediaStreamer) newCUEStream(ctx context.Context, mf *model.MediaFile, 
 		input, closer = raw, f
 	case "flac", "ape":
 		var err error
-		source, err = ffmpeg.ProbePCM(ctx, mf.AbsolutePath())
+		in, err := cuePCMInput(mf)
+		if err != nil {
+			return nil, err
+		}
+		source, err = ffmpeg.ProbePCMInput(ctx, in)
 		if err != nil {
 			return nil, err
 		}
@@ -55,7 +60,7 @@ func (ms *mediaStreamer) newCUEStream(ctx context.Context, mf *model.MediaFile, 
 			return nil, err
 		}
 		acquire := func(context.Context) (func(), error) { return func() {}, nil }
-		decoder := ffmpeg.NewPCMReader(ctx, mf.AbsolutePath(), source, mf.CueEndSample, acquire)
+		decoder := ffmpeg.NewPCMReaderInput(ctx, in, source, mf.CueEndSample, acquire)
 		input, closer = decoder, &cueSourceCloser{Closer: decoder, release: release}
 	default:
 		return nil, fmt.Errorf("CUE sources must be PCM WAV, FLAC or APE")
@@ -166,5 +171,24 @@ type cueSourceCloser struct {
 	release func()
 }
 
+// cuePCMInput hands ffmpeg the OS path when the image has one, and a reopening stream when
+// the image lives inside an archive and therefore has no path of its own.
+func cuePCMInput(mf *model.MediaFile) (ffmpeg.PCMInput, error) {
+	f, err := storage.OpenFile(mf.LibraryPath, mf.Path)
+	if err != nil {
+		return ffmpeg.PCMInput{}, err
+	}
+	if osFile, ok := f.(*os.File); ok {
+		_ = f.Close()
+		return ffmpeg.PCMInput{Path: osFile.Name()}, nil
+	}
+	_ = f.Close()
+	libPath, relPath := mf.LibraryPath, mf.Path
+	return ffmpeg.PCMInput{Open: func() (io.ReadCloser, error) {
+		return storage.OpenFile(libPath, relPath)
+	}}, nil
+}
+
 func (c *cueSourceCloser) Close() error { err := c.Closer.Close(); c.release(); return err }
+
 
