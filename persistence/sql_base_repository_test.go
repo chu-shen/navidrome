@@ -2,11 +2,15 @@ package persistence
 
 import (
 	"context"
+	"errors"
+	"slices"
 
+	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/db/sqlb"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/request"
 	"github.com/navidrome/navidrome/utils/hasher"
+	"github.com/navidrome/navidrome/utils/slice"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -19,24 +23,105 @@ var _ = Describe("sqlRepository", func() {
 		r.tableName = "table"
 	})
 
-	Describe("ownedRow", func() {
-		DescribeTable("matches the row, limited to what the logged-in user may write",
-			func(user model.User, access writeAccess, expectedSQL string, expectedArgs ...any) {
-				userCtx := request.WithUser(GinkgoT().Context(), user)
-				sql, args, err := r.ownedRow(userCtx, "row-1", access).ToSQL()
-				Expect(err).ToNot(HaveOccurred())
-				Expect(sql).To(BeEquivalentTo(expectedSQL))
-				Expect(args).To(Equal(expectedArgs))
+	Describe("modelCursor", func() {
+		It("yields the models of the rows", func() {
+			rows := func(yield func(dbAlbum, error) bool) {
+				_ = yield(dbAlbum{Album: &model.Album{ID: "a1"}}, nil) && yield(dbAlbum{Album: &model.Album{ID: "a2"}}, nil)
+			}
+			Expect(collectCursor(modelCursor(rows), nil)).To(Equal([]model.Album{{ID: "a1"}, {ID: "a2"}}))
+		})
+
+		It("reports the query's error when the row has no model", func() {
+			dbErr := errors.New("database is locked")
+			rows := func(yield func(dbAlbum, error) bool) { yield(dbAlbum{}, dbErr) }
+			var gotErr error
+			for _, err := range modelCursor(rows) {
+				gotErr = err
+			}
+			Expect(gotErr).To(MatchError(dbErr))
+			Expect(gotErr).To(MatchError(ContainSubstring("unexpected nil model.Album")))
+		})
+	})
+
+	DescribeTable("optimizePagination",
+		func(sq sqlb.SelectBuilder, expected string) {
+			conf.Update(func(c *conf.Options) { c.DevOffsetOptimize = 100 })
+			sql, _, err := r.optimizePagination(sq).ToSQL()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(sql).To(BeEquivalentTo(expected))
+		},
+		Entry("keeps a query without an offset", sqlb.Select("name").From("table").Limit(10),
+			"SELECT name FROM table LIMIT 10"),
+		Entry("keeps an offset up to the threshold", sqlb.Select("name").From("table").Limit(10).Offset(100),
+			"SELECT name FROM table LIMIT 10 OFFSET 100"),
+		Entry("picks the rowids of the page after the threshold",
+			sqlb.Select("name").From("table").Where(sqlb.Eq{"a": 1}).OrderBy("name").Limit(10).Offset(101),
+			"SELECT name FROM table WHERE a = ? AND table.rowid in (SELECT _page_rowid FROM "+
+				"(SELECT name, table.rowid as _page_rowid FROM table WHERE a = ? ORDER BY name LIMIT 10 OFFSET 101)) ORDER BY name"),
+	)
+
+	Describe("pages around DevOffsetOptimize", func() {
+		var ds *SQLStore
+		BeforeEach(func() {
+			ctx = request.WithUser(GinkgoT().Context(), adminUser)
+			ds = newSQLStore(testDB())
+		})
+
+		DescribeTable("have the same songs as a plain offset",
+			func(sort string) {
+				ids := func(mfs model.MediaFiles) []string {
+					return slice.Map(mfs, func(mf model.MediaFile) string { return mf.ID })
+				}
+				for _, order := range []string{"asc", "desc"} {
+					all, err := ds.MediaFile().GetAll(ctx, model.QueryOptions{Sort: sort, Order: order})
+					Expect(err).ToNot(HaveOccurred())
+					Expect(len(all)).To(BeNumerically(">", 6))
+
+					conf.Update(func(c *conf.Options) { c.DevOffsetOptimize = 2 })
+					for expected := range slices.Chunk(ids(all)[3:], 3) {
+						offset := slices.Index(ids(all), expected[0])
+						page, err := ds.MediaFile().GetAll(ctx, model.QueryOptions{Sort: sort, Order: order, Max: 3, Offset: offset})
+						Expect(err).ToNot(HaveOccurred())
+						Expect(ids(page)).To(ConsistOf(expected), "%s, offset %d", order, offset)
+					}
+				}
 			},
-			Entry("admin, ownerOrAdmin: any row", model.User{ID: "admin", IsAdmin: true}, ownerOrAdmin,
-				"(id = ?)", "row-1"),
-			Entry("regular, ownerOrAdmin: own rows", model.User{ID: "user"}, ownerOrAdmin,
-				"(id = ? AND user_id = ?)", "row-1", "user"),
-			Entry("admin, ownerOnly: own rows", model.User{ID: "admin", IsAdmin: true}, ownerOnly,
-				"(id = ? AND user_id = ?)", "row-1", "admin"),
-			Entry("regular, ownerOnly: own rows", model.User{ID: "user"}, ownerOnly,
-				"(id = ? AND user_id = ?)", "row-1", "user"),
+			Entry("by id, which library also has", "id"),
+			Entry("by path, which library also has", "path"),
+			Entry("by updatedAt, which library also has", "updatedAt"),
+			Entry("by comment, which bookmark also has", "comment"),
+			Entry("by rating, which has many ties", "rating"),
+			Entry("by playCount, which has many ties", "playCount"),
 		)
+
+		DescribeTable("return all the remaining songs without a limit",
+			func(threshold int) {
+				conf.Update(func(c *conf.Options) { c.DevOffsetOptimize = threshold })
+				all, err := ds.MediaFile().GetAll(ctx, model.QueryOptions{Sort: "id"})
+				Expect(err).ToNot(HaveOccurred())
+				rest, err := ds.MediaFile().GetAll(ctx, model.QueryOptions{Sort: "id", Offset: 3})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(rest).To(HaveLen(len(all) - 3))
+				Expect(rest[0].ID).To(Equal(all[3].ID))
+			},
+			Entry("up to the threshold", 3),
+			Entry("after the threshold", 2),
+		)
+
+		It("works for a legacy search of albums, which sorts by a column that library also has", func() {
+			conf.Update(func(c *conf.Options) {
+				c.Search.Backend = "legacy"
+				c.DevOffsetOptimize = 0
+			})
+			all, err := ds.Album().Search(ctx, "abbey", model.QueryOptions{Max: 10})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(all).To(HaveLen(2))
+
+			second, err := ds.Album().Search(ctx, "abbey", model.QueryOptions{Max: 1, Offset: 1})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(second).To(HaveLen(1))
+			Expect(second[0].ID).To(Equal(all[1].ID))
+		})
 	})
 
 	Describe("applyOptions", func() {
@@ -87,12 +172,11 @@ var _ = Describe("sqlRepository", func() {
 
 	Describe("sanitizeSort", func() {
 		BeforeEach(func() {
-			r.registerModel[struct {
+			r = newRepository[struct {
 				Field string `db:"field"`
-			}](nil)
-			r.sortMappings = map[string]sqlb.SQL{
-				"sort1": "mappedSort1",
-			}
+			}](nil, "table", tableConfig{
+				sorts: map[string]sqlb.SQL{"sort1": "mappedSort1"},
+			})
 		})
 
 		When("sanitizing sort", func() {

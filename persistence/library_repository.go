@@ -19,6 +19,7 @@ import (
 
 type libraryRepository struct {
 	sqlRepository
+	artist *artistRepository
 }
 
 var (
@@ -34,12 +35,8 @@ func ClearLibraryPathCache() {
 	clear(libCache)
 }
 
-func NewLibraryRepository(db DBTX) model.LibraryRepository {
-	r := &libraryRepository{}
-	r.db = db
-	r.tableName = "library"
-	r.registerModel[model.Library](nil)
-	return r
+func newLibraryRepository(db DBTX, artist *artistRepository) model.LibraryRepository {
+	return &libraryRepository{newRepository[model.Library](db, "library", tableConfig{}), artist}
 }
 
 func (r *libraryRepository) Get(ctx context.Context, id int) (*model.Library, error) {
@@ -310,7 +307,7 @@ func (r *libraryRepository) Delete(ctx context.Context, id int) error {
 	}
 
 	// The cascade above can drop an artist's last library_artist row; reconcile any such orphans.
-	if err := NewArtistRepository(r.db).(*artistRepository).markOrphansMissing(ctx); err != nil {
+	if err := r.artist.markOrphansMissing(ctx); err != nil {
 		return fmt.Errorf("marking orphaned artists missing after deleting library %d: %w", id, err)
 	}
 
@@ -334,18 +331,6 @@ func (r *libraryRepository) GetAll(ctx context.Context, ops ...model.QueryOption
 func (r *libraryRepository) CountAll(ctx context.Context, ops ...model.QueryOptions) (int64, error) {
 	sq := r.newSelect(ctx, ops...)
 	return r.count(ctx, sq)
-}
-
-// User-library association methods
-
-func (r *libraryRepository) GetUsersWithLibraryAccess(ctx context.Context, libraryID int) (model.Users, error) {
-	sel := Select("u.*").
-		From("user u").
-		Join("user_library ul ON u.id = ul.user_id").
-		Where(Eq{"ul.library_id": libraryID}).
-		OrderBy("u.name")
-
-	return r.queryAll[model.Users](ctx, sel)
 }
 
 // REST interface methods
