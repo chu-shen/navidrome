@@ -59,6 +59,7 @@ func newPlaylistRepository(db DBTX, artwork model.ArtworkRepository, artworkQueu
 	r := newRepository[model.Playlist](db, "playlist", tableConfig{
 		filters: map[string]filterFunc{
 			"id":      idFilter("playlist"),
+			"path":    func(SQL, any) Sqlizer { return nil }, // Matches would reveal a hidden path a prefix at a time
 			"q":       playlistFilter,
 			"smart":   smartPlaylistFilter,
 			"starred": annotationBoolFilter("starred"),
@@ -161,7 +162,7 @@ func (r *playlistRepository) Put(ctx context.Context, p *model.Playlist, cols ..
 	if len(pls.Tracks) > 0 {
 		return r.updateTracks(ctx, id, p.MediaFiles())
 	}
-	pls.ID = id // r.put assigns the generated id to p, not to this copy
+	pls.ID = id // pls was copied from p before the id was generated
 	if isNew {
 		// Even a trackless new playlist has art to find (an imported m3u can carry an
 		// ExternalImageURL); an update landing here changed only metadata, so leave its cover be.
@@ -253,6 +254,9 @@ func (r *playlistRepository) GetPlaylists(ctx context.Context, mediaFileId strin
 		return nil, err
 	}
 	r.hydrateArtwork(ctx, playlists)
+	for i := range playlists {
+		hideServerPath(ctx, &playlists[i].Path)
+	}
 	return playlists, nil
 }
 
@@ -430,11 +434,20 @@ func (r *playlistRepository) Count(ctx context.Context, options ...rest.QueryOpt
 }
 
 func (r *playlistRepository) Read(ctx context.Context, id string) (*model.Playlist, error) {
-	return r.Get(ctx, id)
+	pls, err := r.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	hideServerPath(ctx, &pls.Path)
+	return pls, nil
 }
 
 func (r *playlistRepository) ReadAll(ctx context.Context, options ...rest.QueryOptions) ([]model.Playlist, error) {
-	return r.GetAll(ctx, r.parseRestOptions(ctx, options...))
+	playlists, err := r.GetAll(ctx, r.parseRestOptions(ctx, options...))
+	for i := range playlists {
+		hideServerPath(ctx, &playlists[i].Path)
+	}
+	return playlists, err
 }
 
 func (r *playlistRepository) Save(ctx context.Context, pls *model.Playlist) (string, error) {

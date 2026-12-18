@@ -233,7 +233,7 @@ func childFromMediaFile(ctx context.Context, mf model.MediaFile) responses.Child
 	// A member inside an archive has no path the client could open, so it reports the
 	// container's path and the member separately and lets the client compose what it needs.
 	child.Path = fakePath(mf)
-	if ok && player.ReportRealPath {
+	if ok && player.ReportRealPath && canSeeRealPaths(ctx) {
 		child.Path = mf.AbsolutePath()
 		if archive, _, isMember := storage.SplitArchivePath(mf.Path); isMember {
 			child.Path = filepath.Join(mf.LibraryPath, filepath.FromSlash(archive))
@@ -340,6 +340,12 @@ func artistRefs(participants model.ParticipantList) []responses.ArtistID3Ref {
 			Name: p.Name,
 		}
 	})
+}
+
+// canSeeRealPaths reports whether EnableReportRealPaths lets this caller see real paths. Plugins are always allowed.
+func canSeeRealPaths(ctx context.Context) bool {
+	_, plugin := request.InternalAuthFrom(ctx)
+	return plugin || conf.Server().EnableReportRealPaths || getUser(ctx).IsAdmin
 }
 
 func fakePath(mf model.MediaFile) string {
@@ -555,4 +561,3 @@ func selectedMusicFolderIds(r *http.Request, required bool) ([]int, error) {
 	// If no musicFolderId is provided, return all libraries the user has access to.
 	return accessibleLibraryIds, nil
 }
-

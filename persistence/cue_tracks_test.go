@@ -22,7 +22,7 @@ func (f cueFileInfo) BirthTime() time.Time { return f.ModTime() }
 var _ = Describe("CUE track persistence", func() {
 	It("keeps tracks sharing a source separate and preserves their IDs on rescan", func() {
 		ctx := GinkgoT().Context()
-		repo := NewMediaFileRepository(testDB())
+		repo := newSQLStore(testDB()).MediaFile()
 		const source = "cue-regression/album.wav"
 		DeferCleanup(func() {
 			_, err := sqlb.Expr("DELETE FROM media_file WHERE path = ?", source).Exec(ctx, testDB())

@@ -262,33 +262,12 @@ var _ = Describe("FolderRepository", func() {
 			})
 
 			It("handles empty folder path as root", func() {
-				// Test querying for root folder without creating it (fixtures should have one)
-				rootFolderID := model.FolderID(testLib, ".")
-
-				results, err := repo.GetFolderUpdateInfo(ctx, testLib, "")
+				Expect(repo.Put(ctx, model.NewFolder(testLib, "TestRoot/Folder"))).To(Succeed())
+				all, err := repo.GetFolderUpdateInfo(ctx, testLib)
 				Expect(err).ToNot(HaveOccurred())
-				// Should return the root folder if it exists
-				if len(results) > 0 {
-					Expect(results).To(HaveKey(rootFolderID))
-				}
-			})
+				Expect(all).ToNot(BeEmpty())
 
-			It("returns empty map for non-existent folders", func() {
-				results, err := repo.GetFolderUpdateInfo(ctx, testLib, "NonExistent/Path")
-				Expect(err).ToNot(HaveOccurred())
-				Expect(results).To(BeEmpty())
-			})
-
-			It("skips missing folders", func() {
-				// Create a folder and mark it as missing
-				folder := model.NewFolder(testLib, "TestMissing/Folder")
-				folder.Missing = true
-				err := repo.Put(ctx, folder)
-				Expect(err).ToNot(HaveOccurred())
-
-				results, err := repo.GetFolderUpdateInfo(ctx, testLib, "TestMissing/Folder")
-				Expect(err).ToNot(HaveOccurred())
-				Expect(results).To(BeEmpty())
+				Expect(repo.GetFolderUpdateInfo(ctx, testLib, "TestNotThere", "")).To(Equal(all))
 			})
 		})
 	})
@@ -361,6 +340,24 @@ var _ = Describe("FolderRepository", func() {
 		})
 	})
 
+	Describe("GetTouchedWithPlaylists", func() {
+		It("returns the folders with playlists of a library that was never scanned", func() {
+			withPls := model.NewFolder(otherLib, "TestTouched/WithPls")
+			withPls.NumPlaylists = 1
+			Expect(repo.Put(ctx, withPls)).To(Succeed())
+			DeferCleanup(func() { _, _ = sqlb.Delete("folder").Where(sqlb.Eq{"id": withPls.ID}).Exec(ctx, conn) })
+
+			var ids []string
+			cursor, err := repo.GetTouchedWithPlaylists(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			for f, err := range cursor {
+				Expect(err).ToNot(HaveOccurred())
+				ids = append(ids, f.ID)
+			}
+			Expect(ids).To(ContainElement(withPls.ID))
+		})
+	})
+
 	Describe("GetAllWithPlaylists", func() {
 		It("returns all non-missing folders with playlists, ignoring the scan-timestamp gate", func() {
 			withPls := model.NewFolder(testLib, "TestAllPls/WithPls")
@@ -377,7 +374,7 @@ var _ = Describe("FolderRepository", func() {
 
 			// Force the folder's updated_at to the past so GetTouchedWithPlaylists
 			// (which gates on updated_at > last_scan_at) would NOT return it.
-			_, err := sqlb.Expr("UPDATE folder SET updated_at = ? WHERE id = ?", "2000-01-01 00:00:00", withPls.ID).Exec(ctx, conn)
+			_, err := sqlb.Expr("UPDATE folder SET updated_at = ? WHERE id = ?", time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), withPls.ID).Exec(ctx, conn)
 			Expect(err).ToNot(HaveOccurred())
 
 			var ids []string

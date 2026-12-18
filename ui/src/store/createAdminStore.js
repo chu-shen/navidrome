@@ -22,8 +22,17 @@ const createAdminStore = ({
     router: connectRouter(history),
     ...customReducers,
   })
-  const resettableAppReducer = (state, action) =>
-    reducer(action.type !== USER_LOGOUT ? state : undefined, action)
+  const resettableAppReducer = (state, action) => {
+    if (action.type !== USER_LOGOUT) {
+      return reducer(state, action)
+    }
+    // Volume belongs to the device, not the user, so it survives logout
+    const fresh = reducer(undefined, action)
+    return {
+      ...fresh,
+      player: { ...fresh.player, volume: state.player.volume },
+    }
+  }
 
   const saga = function* rootSaga() {
     yield all([adminSaga(dataProvider, authProvider)].map(fork))
@@ -41,7 +50,7 @@ const createAdminStore = ({
     compose
 
   const persistedState = loadState()
-  if (persistedState?.player?.savedPlayIndex) {
+  if (persistedState?.player?.savedPlayIndex > 0) {
     persistedState.player.playIndex = persistedState.player.savedPlayIndex
   }
   const store = createStore(

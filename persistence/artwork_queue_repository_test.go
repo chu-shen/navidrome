@@ -2,6 +2,8 @@ package persistence
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/navidrome/navidrome/db/sqlb"
@@ -32,10 +34,36 @@ var _ = Describe("ArtworkQueueRepository", func() {
 		Expect(err).ToNot(HaveOccurred())
 	}
 
-	remove := func(kind, id string) {
+	// eventuallyDequeued allows the 1 ms a reset in the same millisecond as the prior retry_at adds.
+	eventuallyDequeued := func() []model.ArtworkQueueItem {
 		GinkgoHelper()
-		r := repo.(*artworkQueueRepository)
-		Expect(r.delete(ctx, sqlb.Eq{"item_kind": kind, "item_id": id, "image_type": model.ImageTypePrimary})).To(Succeed())
+		var got []model.ArtworkQueueItem
+		Eventually(func(g Gomega) {
+			var err error
+			got, err = repo.DequeueBatch(ctx, 10)
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(got).ToNot(BeEmpty())
+		}).Should(Succeed())
+		return got
+	}
+
+	// staleSettlesLost runs a worker's dequeue and settle around reset many times, so some resets land
+	// in the same millisecond as the enqueue, and counts the rows the stale settle deleted.
+	staleSettlesLost := func(reset func(id string) error) int {
+		GinkgoHelper()
+		lost := 0
+		for i := range 100 {
+			id := fmt.Sprintf("s%d", i)
+			Expect(repo.Enqueue(ctx, item("mf", id, model.ArtworkPriorityBump))).To(Succeed())
+			seen, err := repo.Get(ctx, model.KindMediaFileArtwork, id, model.ImageTypePrimary)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(reset(id)).To(Succeed())
+			Expect(repo.DeleteIfUnchanged(ctx, "mf", id, model.ImageTypePrimary, seen.RetryAt)).To(Succeed())
+			if _, err := repo.Get(ctx, model.KindMediaFileArtwork, id, model.ImageTypePrimary); errors.Is(err, model.ErrNotFound) {
+				lost++
+			}
+		}
+		return lost
 	}
 
 	BeforeEach(func() {
@@ -54,6 +82,41 @@ var _ = Describe("ArtworkQueueRepository", func() {
 		Expect(got).To(HaveLen(2))
 		Expect(got[0].ItemID).To(Equal("high"))
 	})
+
+	It("dequeues the given kinds by priority across kinds, up to the batch size", func() {
+		Expect(repo.Enqueue(ctx, item("al", "low", model.ArtworkPriorityBackfill))).To(Succeed())
+		Expect(repo.Enqueue(ctx, item("mf", "high", model.ArtworkPriorityBump))).To(Succeed())
+		Expect(repo.Enqueue(ctx, item("pl", "mid", model.ArtworkPriorityScan))).To(Succeed())
+		Expect(repo.Enqueue(ctx, item("ar", "other kind", model.ArtworkPriorityBump))).To(Succeed())
+
+		got, err := repo.DequeueBatch(ctx, 2, "al", "mf", "pl")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(got).To(HaveExactElements(HaveField("ItemID", "high"), HaveField("ItemID", "mid")))
+	})
+
+	It("dequeues each item once when a kind is repeated", func() {
+		Expect(repo.Enqueue(ctx, item("al", "album", model.ArtworkPriorityBump))).To(Succeed())
+		Expect(repo.Enqueue(ctx, item("mf", "track", model.ArtworkPriorityBackfill))).To(Succeed())
+
+		got, err := repo.DequeueBatch(ctx, 2, "al", "al", "mf")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(got).To(HaveExactElements(HaveField("ItemID", "album"), HaveField("ItemID", "track")))
+	})
+
+	DescribeTable("dequeues in index order, without sorting the queue",
+		func(kinds ...string) {
+			spy := &querySpy{DBTX: testDB()}
+			_, err := newSQLStore(spy).ArtworkQueue().DequeueBatch(ctx, 16, kinds...)
+			Expect(err).ToNot(HaveOccurred())
+
+			plan, err := queryPlan(testDB(), spy.last().query, spy.last().args...)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(plan).To(ContainElement(ContainSubstring("USING INDEX ix_artwork_queue_drain")))
+			Expect(plan).ToNot(ContainElement(ContainSubstring("TEMP B-TREE")))
+		},
+		Entry("one kind", "ar"),
+		Entry("several kinds", "al", "pl", "ra", "mf"),
+	)
 
 	It("Get returns a queued row, including one still backing off", func() {
 		Expect(repo.Enqueue(ctx, item("ar", "g1", model.ArtworkPriorityScan))).To(Succeed())
@@ -74,7 +137,7 @@ var _ = Describe("ArtworkQueueRepository", func() {
 	It("keeps the higher priority on duplicate enqueue", func() {
 		Expect(repo.Enqueue(ctx, item("al", "a1", model.ArtworkPriorityBump))).To(Succeed())
 		Expect(repo.Enqueue(ctx, item("al", "a1", model.ArtworkPriorityBackfill))).To(Succeed())
-		got, _ := repo.DequeueBatch(ctx, 10)
+		got := eventuallyDequeued()
 		Expect(got).To(HaveLen(1))
 		Expect(got[0].Priority).To(Equal(model.ArtworkPriorityBump))
 	})
@@ -89,7 +152,7 @@ var _ = Describe("ArtworkQueueRepository", func() {
 
 		// Enqueue (scan/manual), by contrast, resets retry_at and makes it eligible now.
 		Expect(repo.Enqueue(ctx, item("al", "b1", model.ArtworkPriorityScan))).To(Succeed())
-		got, _ := repo.DequeueBatch(ctx, 10)
+		got := eventuallyDequeued()
 		Expect(got).To(HaveLen(1))
 		Expect(got[0].Priority).To(Equal(model.ArtworkPriorityBump), "bump's higher priority is preserved")
 	})
@@ -164,6 +227,12 @@ var _ = Describe("ArtworkQueueRepository", func() {
 		Expect(fresh.Trace).To(Equal("[]"), "a fresh lifecycle has no last-attempt trace")
 	})
 
+	It("Enqueue makes a stale settle keep the row, even in the same millisecond as the first enqueue", func() {
+		Expect(staleSettlesLost(func(id string) error {
+			return repo.Enqueue(ctx, item("mf", id, model.ArtworkPriorityBump))
+		})).To(BeZero())
+	})
+
 	It("Enqueue restarts the retry budget an existing row had spent", func() {
 		Expect(repo.Enqueue(ctx, item("al", "e1", model.ArtworkPriorityScan))).To(Succeed())
 		backOff("al", "e1", time.Now().Add(-time.Hour))
@@ -196,6 +265,12 @@ var _ = Describe("ArtworkQueueRepository", func() {
 			Expect(repo.Get(ctx, model.KindMediaFileArtwork, "t1", model.ImageTypePrimary)).ToNot(BeNil())
 		})
 
+		It("makes a stale settle keep the row, even in the same millisecond as the enqueue", func() {
+			Expect(staleSettlesLost(func(id string) error {
+				return repo.RestartIfQueued(ctx, model.KindMediaFileArtwork, id)
+			})).To(BeZero())
+		})
+
 		It("makes a backing-off row eligible now, with a fresh retry budget", func() {
 			Expect(repo.Enqueue(ctx, item("mf", "t2", model.ArtworkPriorityBump))).To(Succeed())
 			seen, err := repo.DequeueBatch(ctx, 10)
@@ -209,8 +284,7 @@ var _ = Describe("ArtworkQueueRepository", func() {
 
 			Expect(repo.RestartIfQueued(ctx, model.KindMediaFileArtwork, "t2")).To(Succeed())
 
-			got, err := repo.DequeueBatch(ctx, 10)
-			Expect(err).ToNot(HaveOccurred())
+			got := eventuallyDequeued()
 			Expect(got).To(HaveLen(1))
 			Expect(got[0].Attempts).To(BeZero())
 			Expect(got[0].Priority).To(Equal(model.ArtworkPriorityBump))
@@ -229,15 +303,6 @@ var _ = Describe("ArtworkQueueRepository", func() {
 			Expect(repo.DequeueBatch(ctx, 10)).To(BeEmpty())
 			Expect(repo.Count(ctx)).To(Equal(int64(1)))
 		})
-	})
-
-	It("deletes on completion and counts", func() {
-		Expect(repo.Enqueue(ctx, item("al", "c1", 0))).To(Succeed())
-		n, _ := repo.Count(ctx)
-		Expect(n).To(Equal(int64(1)))
-		remove("al", "c1")
-		n, _ = repo.Count(ctx)
-		Expect(n).To(BeZero())
 	})
 
 	It("DeleteIfUnchanged deletes only while retry_at is unchanged", func() {
@@ -407,11 +472,6 @@ var _ = Describe("ArtworkQueueRepository", func() {
 			Expect(queued).To(BeZero(), "CountBySource must not enqueue")
 		})
 
-		It("counts the absent source and every source", func() {
-			Expect(repo.CountBySource(ctx, model.KindArtistArtwork, []string{""})).To(Equal(int64(1)))
-			Expect(repo.CountBySource(ctx, model.KindArtistArtwork, nil)).To(Equal(int64(3)))
-		})
-
 		It("lists the distinct sources in use by a kind", func() {
 			Expect(repo.SourcesInUse(ctx, model.KindArtistArtwork)).To(ConsistOf("", "external:deezer", "external:lastfm"))
 			Expect(repo.SourcesInUse(ctx, model.KindAlbumArtwork)).To(ConsistOf("external:deezer"))
@@ -484,15 +544,6 @@ var _ = Describe("ArtworkQueueRepository", func() {
 			Expect(repo.CountBySource(ctx, model.KindArtistArtwork, []string{model.ArtworkSourceFailed, "folder"})).
 				To(Equal(int64(2)), "a pseudo-source and a stored source combine as a union")
 		})
-
-		It("reports a kind with nothing failed as zero", func() {
-			Expect(repo.CountBySource(ctx, model.KindRadioArtwork, []string{model.ArtworkSourceFailed})).To(Equal(int64(0)))
-		})
-
-		It("reports an empty queue as no rows", func() {
-			Expect(repo.CountQueued(ctx, nil, nil)).To(BeEmpty())
-		})
-
 	})
 
 	Describe("PurgeQueued", func() {

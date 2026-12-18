@@ -19,7 +19,6 @@ import (
 	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/model/criteria"
 	"github.com/navidrome/navidrome/utils"
-	"github.com/navidrome/navidrome/utils/gg"
 	"github.com/navidrome/navidrome/utils/number"
 	"github.com/navidrome/navidrome/utils/slice"
 	"github.com/zeebo/xxh3"
@@ -41,7 +40,7 @@ type MediaFile struct {
 	ID          string `db:"id" json:"id" hash:"ignore"`
 	PID         string `db:"pid" json:"-" hash:"ignore"`
 	LibraryID   int    `db:"library_id" json:"libraryId" hash:"ignore"`
-	LibraryPath string `db:",readonly" json:"libraryPath" hash:"ignore"`
+	LibraryPath string `db:",readonly" json:"libraryPath,omitempty" hash:"ignore"`
 	LibraryName string `db:",readonly" json:"libraryName" hash:"ignore"`
 	FolderID    string `db:"folder_id" json:"folderId" hash:"ignore"`
 	Path        string `db:"path" json:"path" hash:"ignore"`
@@ -102,11 +101,11 @@ type MediaFile struct {
 	RGTrackGain          *float64 `db:"rg_track_gain" json:"rgTrackGain"`
 	RGTrackPeak          *float64 `db:"rg_track_peak" json:"rgTrackPeak"`
 
-	Tags         Tags         `db:"tags" json:"tags,omitempty" hash:"ignore"`       // All imported tags from the original file
+	Tags         Tags         `db:"tags" json:"tags,omitempty" hash:"ignore"`       // Imported tags, without the main ones that are not album-level
 	Participants Participants `db:"participants" json:"participants" hash:"ignore"` // All artists that participated in this track
 
 	Missing   bool      `db:"missing" json:"missing" hash:"ignore"`               // If the file is not found in the library's FS
-	BirthTime time.Time `db:"birth_time,noupdate" json:"birthTime" hash:"ignore"` // Time of file creation (ctime)
+	BirthTime time.Time `db:"birth_time,noupdate" json:"birthTime" hash:"ignore"` // Time of file creation (btime)
 	CreatedAt time.Time `db:"created_at,noupdate" json:"createdAt" hash:"ignore"` // Time this entry was created in the DB
 	UpdatedAt time.Time `db:"updated_at" json:"updatedAt" hash:"ignore"`          // Time of file last update (mtime)
 	AddedAt   time.Time `db:",readonly" json:"addedAt,omitzero" hash:"ignore"`    // RecentlyAddedAt(), filled on DB reads
@@ -253,70 +252,13 @@ func (mf MediaFile) Equals(other MediaFile) bool {
 	return mf.Hash() == other.Hash()
 }
 
-// IsEquivalent compares two MediaFiles by path only. Used for matching missing tracks.
+// IsEquivalent compares two MediaFiles by file name only, without folder and extension. Used for matching missing tracks.
 func (mf MediaFile) IsEquivalent(other MediaFile) bool {
 	return utils.BaseName(mf.Path) == utils.BaseName(other.Path)
 }
 
 func (mf MediaFile) AbsolutePath() string {
 	return filepath.Join(mf.LibraryPath, mf.Path)
-}
-
-// AudioCodec returns the audio codec for this file.
-// Uses the stored Codec field if available, otherwise infers from Suffix and audio properties.
-func (mf MediaFile) AudioCodec() string {
-	// If we have a stored codec from scanning, normalize and return it
-	if mf.Codec != "" {
-		return strings.ToLower(mf.Codec)
-	}
-	// Fallback: infer from Suffix + BitDepth
-	return mf.inferCodecFromSuffix()
-}
-
-// inferCodecFromSuffix infers the codec from the file extension when Codec field is empty.
-func (mf MediaFile) inferCodecFromSuffix() string {
-	switch strings.ToLower(mf.Suffix) {
-	case "mp3", "mpga":
-		return "mp3"
-	case "mp2":
-		return "mp2"
-	case "ogg", "oga":
-		return "vorbis"
-	case "opus":
-		return "opus"
-	case "mpc":
-		return "mpc"
-	case "wma":
-		return "wma"
-	case "flac":
-		return "flac"
-	case "wav":
-		return "pcm"
-	case "aif", "aiff", "aifc":
-		return "pcm"
-	case "ape":
-		return "ape"
-	case "wv", "wvp":
-		return "wv"
-	case "tta":
-		return "tta"
-	case "tak":
-		return "tak"
-	case "shn":
-		return "shn"
-	case "dsf", "dff":
-		return "dsd"
-	case "m4a":
-		// AAC if BitDepth==0, ALAC if BitDepth>0
-		if gg.V(mf.BitDepth) > 0 {
-			return "alac"
-		}
-		return "aac"
-	case "m4b", "m4p", "m4r":
-		return "aac"
-	default:
-		return ""
-	}
 }
 
 type MediaFiles []MediaFile
@@ -523,8 +465,8 @@ func older(t1, t2 time.Time) time.Time {
 	return t1
 }
 
-// fixAlbumArtist sets the AlbumArtist to "Various Artists" if the album has more than one artist
-// or if it is a compilation
+// fixAlbumArtist sets "Various Artists" on compilations with more than one album artist. Other albums with
+// no album artist get the first track artist.
 func fixAlbumArtist(a *Album) {
 	if !a.Compilation {
 		if a.AlbumArtistID == "" {
@@ -596,6 +538,10 @@ type MediaFileRepository interface {
 	// filters as GetAll. Sort/Order are ignored.
 	GetRandom(ctx context.Context, options ...QueryOptions) (MediaFiles, error)
 	GetAllByTags(ctx context.Context, tag TagName, values []string, options ...QueryOptions) (MediaFiles, error)
+	// GetAllByCriteria returns the tracks matching c, sorted and paged by it. Missing files are left out unless c names the missing field.
+	GetAllByCriteria(ctx context.Context, c criteria.Criteria) (MediaFiles, error)
+	// CountByCriteria counts the tracks GetAllByCriteria would return without c's limit and offset.
+	CountByCriteria(ctx context.Context, c criteria.Criteria) (int64, error)
 	// MatchesCriteria reports whether the media file matches the criteria's rule
 	// expression, using the logged user's annotations. Limit and offset are ignored.
 	MatchesCriteria(ctx context.Context, id string, c criteria.Criteria) (bool, error)

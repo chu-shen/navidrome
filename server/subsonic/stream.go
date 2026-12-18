@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/navidrome/navidrome/conf"
+	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/core"
 	"github.com/navidrome/navidrome/core/storage"
 	"github.com/navidrome/navidrome/db/sqlb"
@@ -121,7 +122,11 @@ func (api *Router) Download(w http.ResponseWriter, r *http.Request) (*responses.
 			}
 		}()
 
-		w.Header().Set("Content-Disposition", str.ContentDispositionAttachment(stream.Name()))
+		name := stream.Name()
+		if v.Artist != consts.UnknownArtist {
+			name = v.Artist + " - " + name
+		}
+		w.Header().Set("Content-Disposition", str.ContentDispositionAttachment(name))
 
 		_, err = stream.Serve(ctx, w, r)
 		return nil, err
@@ -193,5 +198,3 @@ func serveOriginalCUE(w http.ResponseWriter, r *http.Request, mf *model.MediaFil
 	http.ServeContent(w, r, name, info.ModTime(), f)
 	return nil
 }
-
-
