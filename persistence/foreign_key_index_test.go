@@ -16,7 +16,6 @@ var _ = Describe("Foreign key indexes", func() {
 	exceptions := map[string]string{
 		"album.library_id":              "libraries are rarely deleted",
 		"folder.library_id":             "libraries are rarely deleted",
-		"media_file.library_id":         "libraries are rarely deleted",
 		"library_artist.artist_id":      "few libraries, so SQLite skip-scans the (library_id, artist_id) key",
 		"player.user_id":                "users are rarely deleted",
 		"playlist.owner_id":             "users are rarely deleted",
