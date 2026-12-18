@@ -110,6 +110,19 @@ var _ = Describe("Configuration", func() {
 			Expect(conf.Server().Scanner.CUESheetSupport).To(BeTrue())
 		})
 
+		It("leaves CJK artist whitespace folding disabled by default", func() {
+			conf.InitConfig("", true)
+			conf.Load(true)
+			Expect(conf.Server().Compatibility.FoldArtistWhitespace).To(BeFalse())
+		})
+
+		It("loads CJK artist whitespace folding from the environment", func() {
+			GinkgoT().Setenv("ND_COMPATIBILITY_FOLDARTISTWHITESPACE", "true")
+			conf.InitConfig("", true)
+			conf.Load(true)
+			Expect(conf.Server().Compatibility.FoldArtistWhitespace).To(BeTrue())
+		})
+
 		It("exits with fatal error when both ND_ and canonical key exist", func() {
 			filename := filepath.Join("testdata", "cfg_nd_conflict.toml")
 			conf.InitConfig(filename, false)

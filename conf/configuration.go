@@ -115,19 +115,20 @@ type Options struct {
 	PasswordEncryptionKey           string
 	ExtAuth                         extAuthOptions
 	Plugins                         pluginsOptions
-	HTTPHeaders                     httpHeaderOptions   `json:",omitzero"`
-	Prometheus                      prometheusOptions   `json:",omitzero"`
-	Scanner                         scannerOptions      `json:",omitzero"`
-	Jukebox                         jukeboxOptions      `json:",omitzero"`
-	Backup                          backupOptions       `json:",omitzero"`
-	PID                             pidOptions          `json:",omitzero"`
-	Inspect                         inspectOptions      `json:",omitzero"`
-	Subsonic                        subsonicOptions     `json:",omitzero"`
-	Transcoding                     transcodingOptions  `json:",omitzero"`
-	LastFM                          lastfmOptions       `json:",omitzero"`
-	Deezer                          deezerOptions       `json:",omitzero"`
-	ListenBrainz                    listenBrainzOptions `json:",omitzero"`
-	Jellyfin                        jellyfinOptions     `json:",omitzero"`
+	HTTPHeaders                     httpHeaderOptions    `json:",omitzero"`
+	Prometheus                      prometheusOptions    `json:",omitzero"`
+	Scanner                         scannerOptions       `json:",omitzero"`
+	Jukebox                         jukeboxOptions       `json:",omitzero"`
+	Backup                          backupOptions        `json:",omitzero"`
+	PID                             pidOptions           `json:",omitzero"`
+	Inspect                         inspectOptions       `json:",omitzero"`
+	Subsonic                        subsonicOptions      `json:",omitzero"`
+	Transcoding                     transcodingOptions   `json:",omitzero"`
+	LastFM                          lastfmOptions        `json:",omitzero"`
+	Deezer                          deezerOptions        `json:",omitzero"`
+	ListenBrainz                    listenBrainzOptions  `json:",omitzero"`
+	Jellyfin                        jellyfinOptions      `json:",omitzero"`
+	Compatibility                   compatibilityOptions `json:",omitzero"`
 	EnableScrobbleHistory           bool
 	Tags                            map[string]TagConf `json:",omitempty"`
 	Agents                          string
@@ -184,6 +185,10 @@ type scannerOptions struct {
 	IgnoreDotFolders      bool     // Whether to ignore folders whose name starts with a dot when scanning
 	RespectNoMedia        bool     // Whether to skip folders (and their subfolders) containing a .nomedia file
 	PurgeMissing          string   // Values: "never", "always", "full"
+}
+
+type compatibilityOptions struct {
+	FoldArtistWhitespace bool // NFKC-normalize and fold whitespace in CJK artist names before storage
 }
 
 type transcodingOptions struct {
@@ -1175,6 +1180,7 @@ func setViperDefaults() {
 	viper.SetDefault("scanner.ignoredotfolders", true)
 	viper.SetDefault("scanner.respectnomedia", false)
 	viper.SetDefault("scanner.purgemissing", consts.PurgeMissingNever)
+	viper.SetDefault("compatibility.foldartistwhitespace", false)
 	viper.SetDefault("subsonic.appendsubtitle", true)
 	viper.SetDefault("subsonic.appendalbumversion", true)
 	viper.SetDefault("subsonic.artistparticipations", false)

@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode"
 
+	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/log"
 	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/id"
 	"github.com/navidrome/navidrome/utils"
 	"github.com/navidrome/navidrome/utils/str"
+	"golang.org/x/text/unicode/norm"
 )
 
 type hashFunc = func(...string) string
@@ -71,7 +74,7 @@ func getPIDAttr(mf model.MediaFile, md Metadata, attr string, prependLibId bool,
 	case "folder":
 		return filepath.Dir(mf.Path)
 	case "albumartistid":
-		return hash(str.Clear(strings.ToLower(mf.AlbumArtist)))
+		return hash(str.Clear(strings.ToLower(normalizeArtistName(mf.AlbumArtist))))
 	case "title":
 		return mf.Title
 	case "album":
@@ -125,6 +128,22 @@ func (md Metadata) albumID(mf model.MediaFile, pidConf string) string {
 func (md Metadata) artistID(name string) string {
 	mf := model.MediaFile{AlbumArtist: name}
 	return computePID(mf, md, "albumartistid", "", false, id.NewHash)
+}
+
+// normalizeArtistName normalizes CJK artist names after tag splitting for storage and identity hashing.
+func normalizeArtistName(name string) string {
+	if !conf.Server().Compatibility.FoldArtistWhitespace ||
+		!strings.ContainsFunc(name, func(r rune) bool {
+			return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+		}) {
+		return name
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, norm.NFKC.String(name))
 }
 
 func (md Metadata) mapTrackTitle() string {

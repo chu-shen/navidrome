@@ -1,3 +1,11 @@
+## Fork additions
+
+- **CUE tracks:** Expose tracks from WAV, FLAC, and APE album images as virtual tracks via CUE sheets, streaming original-quality audio as WAV/PCM on demand without temporary files or recompression.
+- **Archived audio:** Treat ZIP and RAR archives as virtual folders and read, play, or download audio members directly, with no extraction to disk.
+- **CJK artist-name folding (opt-in):** For artist names containing Han, Hiragana, Katakana, or Hangul, apply NFKC and remove Unicode whitespace at import time so stored display names and artist IDs use the same normalized form; Latin-only names are unchanged.
+
+CUE support was merged from [hholst80/navidrome#4](https://github.com/hholst80/navidrome/pull/4) using AI.
+
 <a href="https://www.navidrome.org"><img src="resources/logo-192x192.png" alt="Navidrome logo" title="navidrome" align="right" height="60px" /></a>
 
 # Navidrome Music Server &nbsp;[![Tweet](https://img.shields.io/twitter/url/http/shields.io.svg?style=social)](https://twitter.com/intent/tweet?text=Tired%20of%20paying%20for%20music%20subscriptions%2C%20and%20not%20finding%20what%20you%20really%20like%3F%20Roll%20your%20own%20streaming%20service%21&url=https://navidrome.org&via=navidrome)
@@ -91,6 +99,21 @@ Ordinary non-CUE playback keeps its existing transcoding behavior. Original/defa
 source image; request `format=wav` to export separate WAV tracks. Playlist exports use `.wav` filenames for original-quality
 CUE tracks. ZIP downloads stream without temporary files; an error after delivery starts aborts the download.
 The next scan refreshes existing CUE entries when upgrading from the earlier extraction implementation.
+
+## CJK artist name compatibility
+
+Enable `Compatibility.FoldArtistWhitespace` by setting `ND_COMPATIBILITY_FOLDARTISTWHITESPACE=true` or adding:
+
+```toml
+[Compatibility]
+FoldArtistWhitespace = true
+```
+
+- Disabled by default.
+- Applies only to artist names containing Han, Hiragana, Katakana, or Hangul characters.
+- Runs after tag splitting and deduplication, normalizing each artist name with NFKC and removing all Unicode whitespace before display fields, artist IDs and persistent IDs are built.
+- Stored artist display fields use the normalized names; audio tags and Latin-only names are unchanged.
+- Changing this option requires a full library scan. Album IDs and track PIDs may change, and annotations tied to old artist or album IDs may not carry over; no migration is provided.
 
 ## Translations
 

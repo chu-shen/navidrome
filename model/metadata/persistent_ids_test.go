@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/navidrome/navidrome/conf"
 	"github.com/navidrome/navidrome/consts"
 	"github.com/navidrome/navidrome/model"
 	. "github.com/onsi/ginkgo/v2"
@@ -292,6 +293,48 @@ var _ = Describe("getPID", func() {
 				})
 			})
 		})
+	})
+})
+
+var _ = Describe("artistID", func() {
+	var md Metadata
+
+	DescribeTable("folds whitespace in CJK artist identities when enabled",
+		func(name, canonical string) {
+			conf.Update(func(c *conf.Options) { c.Compatibility.FoldArtistWhitespace = true })
+			Expect(md.artistID(name)).To(Equal(md.artistID(canonical)))
+		},
+		Entry("Han with ASCII space", "周 杰倫", "周杰倫"),
+		Entry("Han with full-width space", "周　杰倫", "周杰倫"),
+		Entry("Han with Unicode whitespace", "周\u00a0\u2003杰倫", "周杰倫"),
+		Entry("Hiragana with spaces", "あ い う", "あいう"),
+		Entry("Han and Katakana", "宇多田 ヒカル", "宇多田ヒカル"),
+		Entry("Korean Hangul", "방탄 소년단", "방탄소년단"),
+		Entry("NFKC compatibility characters", "ＡＢＣ　周 杰倫", "ABC周杰倫"),
+		Entry("half-width katakana", "ｱｲｳ", "アイウ"),
+	)
+
+	It("keeps Latin-only artist identities on the original rule when enabled", func() {
+		conf.Update(func(c *conf.Options) { c.Compatibility.FoldArtistWhitespace = true })
+		Expect(md.artistID("The Beatles")).To(Equal("52vufDnmCH43ILVOiWyQ8r"))
+		Expect(md.artistID("TheBeatles")).To(Equal("7kEomvtx29HVGTMKyXoq0Y"))
+		Expect(md.artistID("Ｔｈｅ　Ｂｅａｔｌｅｓ")).To(Equal("21hH3dDuO0tTFvwaBqtlBR"))
+	})
+
+	It("keeps CJK artist identities on the original rule when disabled", func() {
+		conf.Update(func(c *conf.Options) { c.Compatibility.FoldArtistWhitespace = false })
+		Expect(md.artistID("周 杰倫")).To(Equal("5mWT1TKZBqdk12BJCutoRR"))
+		Expect(md.artistID("周杰倫")).To(Equal("1NE6WUpQaLi3VJ3sgnxWTa"))
+		Expect(md.artistID("ＡＢＣ　周 杰倫")).To(Equal("0wfM2ndgNqa9VtdoEl4lbw"))
+		Expect(md.artistID("ABC周杰倫")).To(Equal("5DYFT2xoXmb42ujo037jkQ"))
+	})
+
+	It("uses the normalized album artist in album PIDs", func() {
+		conf.Update(func(c *conf.Options) { c.Compatibility.FoldArtistWhitespace = true })
+		md := Metadata{tags: model.Tags{model.TagAlbum: {"Album"}}}
+		spaced := model.MediaFile{AlbumArtist: "周 杰倫", LibraryID: 1}
+		compact := model.MediaFile{AlbumArtist: "周杰倫", LibraryID: 1}
+		Expect(md.albumID(spaced, consts.DefaultAlbumPID)).To(Equal(md.albumID(compact, consts.DefaultAlbumPID)))
 	})
 })
 

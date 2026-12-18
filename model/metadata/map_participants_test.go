@@ -837,6 +837,48 @@ var _ = Describe("Participants", func() {
 		})
 	})
 
+	Describe("CJK artist name normalization", func() {
+		BeforeEach(func() {
+			conf.Update(func(c *conf.Options) { c.Compatibility.FoldArtistWhitespace = true })
+		})
+
+		It("normalizes stored display and participant names", func() {
+			mf = toMediaFile(model.RawTags{
+				"ARTIST":           {"周 杰倫"},
+				"ALBUMARTIST":      {"周　杰倫"},
+				"PERFORMER:GUITAR": {"周 杰倫"},
+			})
+
+			Expect(mf.Artist).To(Equal("周杰倫"))
+			Expect(mf.AlbumArtist).To(Equal("周杰倫"))
+			Expect(mf.Participants[model.RoleArtist][0].Name).To(Equal("周杰倫"))
+			Expect(mf.Participants[model.RoleAlbumArtist][0].Name).To(Equal("周杰倫"))
+			Expect(mf.Participants[model.RolePerformer][0].Name).To(Equal("周杰倫"))
+			Expect(mf.Participants[model.RoleArtist][0].OrderArtistName).To(Equal("周杰倫"))
+		})
+
+		It("normalizes each artist after splitting", func() {
+			mf = toMediaFile(model.RawTags{
+				"ARTIST": {"周 杰倫 feat. 方 文山"},
+			})
+
+			Expect(mf.Artist).To(Equal("周杰倫 • 方文山"))
+			artists := mf.Participants[model.RoleArtist]
+			Expect(artists).To(HaveLen(2))
+			Expect(artists[0].Name).To(Equal("周杰倫"))
+			Expect(artists[1].Name).To(Equal("方文山"))
+		})
+
+		It("leaves Latin-only display text unchanged", func() {
+			mf = toMediaFile(model.RawTags{
+				"ARTIST": {"Artist Name feat. Someone Else"},
+			})
+
+			Expect(mf.Artist).To(Equal("Artist Name feat. Someone Else"))
+			Expect(mf.Participants[model.RoleArtist]).To(HaveLen(2))
+		})
+	})
+
 	Describe("Artist split exceptions", func() {
 
 		It("does not split a whitelisted artist name on the default separators", func() {

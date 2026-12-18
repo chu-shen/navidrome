@@ -99,7 +99,8 @@ func (md Metadata) processPerformers(participants model.Participants, rolesMbzId
 	for _, performer := range md.Pairs(model.TagPerformer) {
 		subRole := titleCaser.String(performer.Key())
 		names := splitParticipantValues(conf, []string{performer.Value()})
-		for _, name := range names {
+		for _, rawName := range names {
+			name := normalizeArtistName(rawName)
 			artist := model.Artist{
 				ID:              md.artistID(name),
 				Name:            name,
@@ -155,7 +156,8 @@ func (md Metadata) parseArtists(
 
 func (md Metadata) buildArtists(names, sorts, mbids []string) []model.Artist {
 	var artists []model.Artist
-	for i, name := range names {
+	for i, rawName := range names {
+		name := normalizeArtistName(rawName)
 		id := md.artistID(name)
 		artist := model.Artist{
 			ID:              id,
@@ -197,6 +199,15 @@ func (md Metadata) getRoleValues(role model.TagName) []string {
 	return splitParticipantValues(conf, values)
 }
 
+func splitArtistValue(tag model.TagName, value string) []string {
+	conf := model.TagMainMappings()[tag]
+	if conf.Split == nil {
+		conf = model.TagArtistsConf()
+	}
+	conf = conf.WithParticipantExceptions(tag)
+	return splitParticipantValues(conf, []string{value})
+}
+
 // getArtistValues returns the values of a single or multi artist tag, splitting them if necessary
 func (md Metadata) getArtistValues(single, multi model.TagName) []string {
 	vMulti := md.Strings(multi)
@@ -207,19 +218,35 @@ func (md Metadata) getArtistValues(single, multi model.TagName) []string {
 	if len(vSingle) != 1 {
 		return vSingle
 	}
-	conf := model.TagMainMappings()[single]
-	if conf.Split == nil {
-		conf = model.TagArtistsConf()
-	}
-	conf = conf.WithParticipantExceptions(single)
-	return splitParticipantValues(conf, vSingle)
+	return splitArtistValue(single, vSingle[0])
 }
 
 func (md Metadata) mapDisplayName(singularTagName, pluralTagName model.TagName) string {
-	return cmp.Or(
-		strings.Join(md.tags[singularTagName], conf.Server().Scanner.ArtistJoiner),
-		strings.Join(md.tags[pluralTagName], conf.Server().Scanner.ArtistJoiner),
-	)
+	joiner := conf.Server().Scanner.ArtistJoiner
+	values := md.tags[singularTagName]
+	splitSingle := true
+	if len(values) == 0 {
+		values = md.tags[pluralTagName]
+		splitSingle = false
+	}
+	raw := strings.Join(values, joiner)
+	if len(values) == 0 {
+		return ""
+	}
+	parts := values
+	if splitSingle && len(values) == 1 {
+		parts = splitArtistValue(singularTagName, values[0])
+	}
+	normalized := make([]string, len(parts))
+	changed := false
+	for i, part := range parts {
+		normalized[i] = normalizeArtistName(part)
+		changed = changed || normalized[i] != part
+	}
+	if !changed {
+		return raw
+	}
+	return strings.Join(normalized, joiner)
 }
 
 func (md Metadata) mapDisplayArtist() string {
