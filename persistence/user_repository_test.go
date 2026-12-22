@@ -198,7 +198,7 @@ var _ = Describe("UserRepository", func() {
 				user.NewPassword = "new"
 				err := validatePasswordChange(&user, loggedUser)
 				var verr *rest.ValidationError
-				errors.As(err, &verr)
+				Expect(err).To(BeAssignableToError(&verr))
 				Expect(verr.Errors).To(HaveLen(1))
 				Expect(verr.Errors).To(HaveKeyWithValue("currentPassword", "ra.validation.required"))
 			})
@@ -208,7 +208,7 @@ var _ = Describe("UserRepository", func() {
 				user.CurrentPassword = "abc123"
 				err := validatePasswordChange(&user, loggedUser)
 				var verr *rest.ValidationError
-				errors.As(err, &verr)
+				Expect(err).To(BeAssignableToError(&verr))
 				Expect(verr.Errors).To(HaveLen(1))
 				Expect(verr.Errors).To(HaveKeyWithValue("password", "ra.validation.required"))
 			})
@@ -219,7 +219,7 @@ var _ = Describe("UserRepository", func() {
 				user.NewPassword = "new"
 				err := validatePasswordChange(&user, loggedUser)
 				var verr *rest.ValidationError
-				errors.As(err, &verr)
+				Expect(err).To(BeAssignableToError(&verr))
 				Expect(verr.Errors).To(HaveLen(1))
 				Expect(verr.Errors).To(HaveKeyWithValue("currentPassword", "ra.validation.passwordDoesNotMatch"))
 			})
@@ -242,7 +242,7 @@ var _ = Describe("UserRepository", func() {
 				user.NewPassword = "new"
 				err := validatePasswordChange(&user, loggedUser)
 				var verr *rest.ValidationError
-				errors.As(err, &verr)
+				Expect(err).To(BeAssignableToError(&verr))
 				Expect(verr.Errors).To(HaveLen(1))
 				Expect(verr.Errors).To(HaveKeyWithValue("currentPassword", "ra.validation.required"))
 			})
@@ -252,7 +252,7 @@ var _ = Describe("UserRepository", func() {
 				user.CurrentPassword = "abc123"
 				err := validatePasswordChange(&user, loggedUser)
 				var verr *rest.ValidationError
-				errors.As(err, &verr)
+				Expect(err).To(BeAssignableToError(&verr))
 				Expect(verr.Errors).To(HaveLen(1))
 				Expect(verr.Errors).To(HaveKeyWithValue("password", "ra.validation.required"))
 			})
@@ -263,7 +263,7 @@ var _ = Describe("UserRepository", func() {
 				user.NewPassword = "new"
 				err := validatePasswordChange(&user, loggedUser)
 				var verr *rest.ValidationError
-				errors.As(err, &verr)
+				Expect(err).To(BeAssignableToError(&verr))
 				Expect(verr.Errors).To(HaveLen(1))
 				Expect(verr.Errors).To(HaveKeyWithValue("currentPassword", "ra.validation.passwordDoesNotMatch"))
 			})
@@ -318,6 +318,21 @@ var _ = Describe("UserRepository", func() {
 			Expect(err).To(MatchError(model.ErrNotFound))
 			_, err = adminRepo.FindByUsername(adminCtx, "update-unknown-id")
 			Expect(err).To(MatchError(model.ErrNotFound))
+		})
+	})
+
+	Describe("Read", func() {
+		It("tells if the password is auto-generated, until the user sets one", func() {
+			sso := model.User{UserName: "sso-user", NewPassword: consts.PasswordAutogenPrefix + id.NewRandom()}
+			Expect(repo.Put(ctx, &sso)).To(Succeed())
+			DeferCleanup(func(ctx context.Context) { _ = repo.(*userRepository).delete(ctx, sqlb.Eq{"id": sso.ID}) })
+			ssoCtx := request.WithUser(ctx, sso)
+
+			Expect(repo.Read(ssoCtx, sso.ID)).To(HaveField("AutogenPassword", BeTrue()))
+
+			sso.NewPassword = "my-own-password"
+			Expect(repo.Put(ctx, &sso)).To(Succeed())
+			Expect(repo.Read(ssoCtx, sso.ID)).To(HaveField("AutogenPassword", BeFalse()))
 		})
 	})
 
@@ -382,9 +397,7 @@ var _ = Describe("UserRepository", func() {
 			var newUser = &model.User{ID: "2", UserName: "unique_check_johndoe"}
 			err := validateUsernameUnique(ctx, repo, newUser)
 			var verr *rest.ValidationError
-			isValidationError := errors.As(err, &verr)
-
-			Expect(isValidationError).To(BeTrue())
+			Expect(err).To(BeAssignableToError(&verr))
 			Expect(verr.Errors).To(HaveKeyWithValue("userName", "ra.validation.unique"))
 		})
 		It("returns generic error if repository call fails", func() {
@@ -833,7 +846,7 @@ var _ = Describe("UserRepository", func() {
 			u := &model.User{ScrobbleFilter: `{not json`}
 			var vErr *rest.ValidationError
 			err := validateScrobbleFilter(u)
-			Expect(errors.As(err, &vErr)).To(BeTrue())
+			Expect(err).To(BeAssignableToError(&vErr))
 			Expect(vErr.Errors).To(HaveKey("scrobbleFilter"))
 		})
 		It("rejects criteria without rules", func() {
